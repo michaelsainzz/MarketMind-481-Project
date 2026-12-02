@@ -43,8 +43,10 @@ present, `collection_started_at` bounds observation times along with
 `logged_at`. Legacy rows may omit collection start. An eligible market row
 also requires both matched YES asks and a pregame quote observation within
 the collection window. A model row requires both probabilities and a pregame
-forecast cutoff at or before recording time. The cutoff may precede
-collection start. Only NBA finals with usable scores and matching game
+forecast cutoff at or before recording time. When forecast history provenance
+is available, the history observation must be at or before the cutoff for
+a live forecast. The cutoff may precede collection start. The offline Elo
+backtest cites its later schedule capture and stays in replay mode. Only NBA finals with usable scores and matching game
 identity resolve outcomes.
 
 Each metric uses one eligible row per game. Market metrics take the latest

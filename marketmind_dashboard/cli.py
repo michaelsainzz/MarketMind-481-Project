@@ -15,7 +15,6 @@ from __future__ import annotations
 import argparse
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
-import json
 import os
 from pathlib import Path
 import sys
@@ -23,24 +22,10 @@ from typing import Sequence
 
 from . import evaluation, live, paper, replay
 from .models import DataError
-from .nba import Schedule, fetch_schedule, parse_schedule
+from .nba import fetch_schedule, load_saved_schedule
 
 
 DEFAULT_LOG = Path("data/observations.csv")
-
-
-def _schedule(path: Path | None) -> Schedule:
-    if path is None:
-        return fetch_schedule()
-    try:
-        saved = json.loads(path.read_text(encoding="utf-8"))
-        return parse_schedule(
-            saved["payload"],
-            source_url=saved["source_url"],
-            observed_at=datetime.fromisoformat(saved["observed_at"]),
-        )
-    except (OSError, KeyError, TypeError, ValueError) as exc:
-        raise DataError(f"Could not read schedule file {path}: {exc}") from exc
 
 
 def _ask(value: Decimal | None) -> str:
@@ -50,9 +35,12 @@ def _ask(value: Decimal | None) -> str:
 def _snapshot(args: argparse.Namespace) -> int:
     started_at = datetime.now(timezone.utc)
     if args.replay:
-        matchups, mode, notes = [replay.load_replay(replay.DEFAULT_SNAPSHOT)], "replay", {}
+        matchup = replay.load_replay(replay.DEFAULT_SNAPSHOT, history_path=replay.DEFAULT_HISTORY)
+        matchups, mode, notes = [matchup], "replay", {}
+        if matchup.forecast_issue:
+            notes[matchup.game.game_id] = f"forecast unavailable: {matchup.forecast_issue}"
     else:
-        slate = live.load_live_slate()
+        slate = live.load_live_slate(schedule_loader=fetch_schedule)
         matchups, mode, notes = list(slate.matchups), "live", slate.errors
     # Recorded after every read, so logged_at bounds all observation times.
     logged_at = datetime.now(timezone.utc)
@@ -64,6 +52,10 @@ def _snapshot(args: argparse.Namespace) -> int:
     for row in rows:
         asks = f"{row.away_code} {_ask(row.away_ask_cents)} / {row.home_code} {_ask(row.home_ask_cents)}"
         print(f"  {row.game_id} {row.away_code}@{row.home_code}: {row.match_state} ({asks})")
+        if row.has_forecast:
+            label = "Elo backtest" if mode == "replay" else "Elo"
+            print(f"    {label}: {row.away_code} {row.away_win_probability:.1%} / "
+                  f"{row.home_code} {row.home_win_probability:.1%} ({row.model_version})")
         if row.game_id in notes:
             print(f"    note: {notes[row.game_id]}")
     return 0
@@ -88,7 +80,7 @@ def _check_out(args: argparse.Namespace) -> None:
 def _resolved(args: argparse.Namespace):
     _check_out(args)
     observations = evaluation.read_observations(args.log)
-    schedule = _schedule(args.schedule_file)
+    schedule = load_saved_schedule(args.schedule_file) if args.schedule_file else fetch_schedule()
     print(f"NBA results: {schedule.source.url} observed {schedule.source.observed_at.isoformat()}")
     return observations, evaluation.outcomes_from_games(schedule.games)
 

@@ -133,6 +133,7 @@ class Game:
     home_score: int | None = None
     away_score: int | None = None
     source: Source | None = None
+    is_neutral: bool | None = None
 
     def __post_init__(self) -> None:
         _text(self.game_id, "game_id")
@@ -295,6 +296,7 @@ class Matchup:
     event: MarketEvent | None = None
     quotes: Mapping[str, Quote] = field(default_factory=dict)
     forecast: Forecast | None = None
+    forecast_issue: str | None = None
 
     def __post_init__(self) -> None:
         _text(self.detail, "match detail")

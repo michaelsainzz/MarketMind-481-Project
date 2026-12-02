@@ -13,7 +13,7 @@ APP = Path(__file__).resolve().parents[1] / "app.py"
 
 
 class DashboardTest(unittest.TestCase):
-    def test_saved_matchup_displays_historical_asks_and_unavailable_forecast(self):
+    def test_saved_matchup_displays_historical_asks_and_elo_backtest(self):
         app = AppTest.from_file(str(APP)).run()
         self.assertFalse(app.exception)
         self.assertEqual(app.selectbox[0].value, "Indiana Pacers at Cleveland Cavaliers")
@@ -21,10 +21,13 @@ class DashboardTest(unittest.TestCase):
         self.assertIn("Tipoff · Dec 01, 2026 at 07:00 PM EST", [c.value for c in app.caption])
         self.assertIn("Kalshi observation · Dec 01, 2026 at 05:54 PM EST", [c.value for c in app.caption])
         self.assertEqual(
-            {metric.label: metric.value for metric in app.metric},
+            {metric.label: metric.value for metric in app.metric if not metric.label.endswith(" · model")},
             {"Indiana Pacers": "47¢", "Cleveland Cavaliers": "55¢"},
         )
-        self.assertIn("Forecast unavailable", app.info[0].value)
+        model = [metric.value for metric in app.metric if metric.label.endswith(" · model")]
+        self.assertEqual(len(model), 2)
+        self.assertTrue(any("Historical Elo backtest" in item.value for item in app.caption))
+        self.assertTrue(any("Model favorite" in item.value for item in app.caption))
         for ticker in ("KXNBAGAME-26DEC01INDCLE-IND", "KXNBAGAME-26DEC01INDCLE-CLE"):
             link = f"[{ticker}](https://external-api.kalshi.com/trade-api/v2/markets/{ticker})"
             self.assertIn(link, [item.value for item in app.markdown])
@@ -53,7 +56,7 @@ class DashboardTest(unittest.TestCase):
                     app = AppTest.from_file(str(APP)).run()
                 self.assertFalse(app.exception)
                 self.assertEqual(app.selectbox[0].value, "Indiana Pacers at Cleveland Cavaliers")
-                self.assertEqual([metric.value for metric in app.metric], ["Unavailable", "55¢"])
+                self.assertEqual([metric.value for metric in app.metric if not metric.label.endswith(" · model")], ["Unavailable", "55¢"])
                 self.assertFalse(any("KXNBAGAME-26DEC01INDCLE-IND" in item.value for item in app.markdown))
 
     def test_same_teams_on_another_market_date_are_not_displayed(self):
@@ -72,7 +75,7 @@ class DashboardTest(unittest.TestCase):
                 app = AppTest.from_file(str(APP)).run()
 
         self.assertFalse(app.exception)
-        self.assertEqual([metric.value for metric in app.metric], ["Unavailable", "Unavailable"])
+        self.assertEqual([metric.value for metric in app.metric if not metric.label.endswith(" · model")], ["Unavailable", "Unavailable"])
 
     def test_missing_and_invalid_snapshot_show_readable_errors(self):
         with TemporaryDirectory() as directory:

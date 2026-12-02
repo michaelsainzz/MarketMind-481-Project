@@ -10,6 +10,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import date, datetime
+import json
+from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 from .fetching import Fetcher, fetch_json
@@ -172,6 +174,7 @@ def _scoreboard_game(raw: Mapping[str, Any], schedule_date: date, source: Source
         home_score=home_score,
         away_score=away_score,
         source=source,
+        is_neutral=raw.get("isNeutral") if isinstance(raw.get("isNeutral"), bool) else None,
     )
 
 
@@ -237,6 +240,7 @@ def _schedule_game(record: object, schedule_date: date, source: Source) -> Game:
         home_score=home_score,
         away_score=away_score,
         source=source,
+        is_neutral=raw.get("isNeutral") if isinstance(raw.get("isNeutral"), bool) else None,
     )
 
 
@@ -277,3 +281,15 @@ def fetch_scoreboard(
 def fetch_schedule(*, timeout: float = 40.0, fetch: Fetcher = fetch_json) -> Schedule:
     payload, observed_at = fetch(SCHEDULE_URL, timeout=timeout)
     return parse_schedule(payload, source_url=SCHEDULE_URL, observed_at=observed_at)
+
+
+def load_saved_schedule(path: Path) -> Schedule:
+    """Read a saved NBA schedule and preserve the original observation time."""
+    try:
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        return parse_schedule(
+            saved["payload"], source_url=saved["source_url"],
+            observed_at=datetime.fromisoformat(saved["observed_at"]),
+        )
+    except (OSError, KeyError, TypeError, ValueError) as exc:
+        raise DataError(f"Could not read schedule file {path}: {exc}") from exc

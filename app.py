@@ -9,7 +9,7 @@ import streamlit as st
 from marketmind_dashboard import kalshi, live, replay
 from marketmind_dashboard.matching import current_quotes
 from marketmind_dashboard.models import DataError, MarketEvent, Matchup, MatchState, Quote
-from marketmind_dashboard.nba import ScoreboardScore
+from marketmind_dashboard.nba import Schedule, ScoreboardScore, fetch_schedule
 
 
 EASTERN = ZoneInfo("America/New_York")
@@ -21,9 +21,14 @@ def eastern_time(stamp: datetime) -> str:
     return stamp.astimezone(EASTERN).strftime("%b %d, %Y at %I:%M %p %Z")
 
 
+@st.cache_resource(ttl=120, show_spinner=False)
+def elo_history() -> Schedule:
+    return fetch_schedule()
+
+
 @st.cache_resource(ttl=LIVE_REFRESH_SECONDS, show_spinner="Reading NBA and Kalshi public data...")
 def live_slate() -> live.LiveSlate:
-    return live.load_live_slate()
+    return live.load_live_slate(schedule_loader=elo_history)
 
 
 def ask_text(quote: Quote | None) -> str:
@@ -57,22 +62,30 @@ def render_matchup(
             (score.away, score.home) if score else (None, None),
         ):
             column.metric(f"{team.label} · score", points if points is not None else "Unavailable")
-        if game.source:
+        if score is not None and game.source:
             st.caption(f"Score observed · {eastern_time(game.source.observed_at)}")
 
     st.header("Win forecast")
     forecast = matchup.forecast
-    if forecast is not None and started:
-        st.info("The pregame forecast is no longer shown live because the game has started.")
+    if started:
+        st.info("The pregame forecast is no longer shown because the game has started.")
     elif forecast is None:
-        st.info("Forecast unavailable. No Elo forecast was saved for this replay."
-                if is_replay else "Forecast unavailable. The Elo model (NBA-006) is not connected yet.")
+        reason = matchup.forecast_issue or "No eligible NBA final-score forecast is available."
+        st.info(f"Forecast unavailable. {reason}")
     else:
+        if is_replay:
+            st.caption("Historical Elo backtest · reconstructed using a later NBA schedule capture.")
         for column, team, probability in zip(
             st.columns(2), (game.away, game.home),
             (forecast.away_win_probability, forecast.home_win_probability),
         ):
-            column.metric(f"{team.label} · model", f"{probability:.0%}")
+            column.metric(f"{team.label} · model", f"{probability:.1%}".replace(".0%", "%"))
+        home_probability = forecast.home_win_probability
+        if home_probability == 0.5:
+            st.caption("Model favorite · Tie")
+        else:
+            favorite = game.home if home_probability > 0.5 else game.away
+            st.caption(f"Model favorite · {favorite.label}")
         st.caption(f"{forecast.model_version} · data cutoff {eastern_time(forecast.cutoff)}")
 
     st.header("Kalshi prices")
@@ -122,8 +135,11 @@ def render_matchup(
 
     with st.expander("Sources"):
         if game.source:
-            st.link_button("View NBA scoreboard data", game.source.url)
+            st.link_button("View NBA matchup source", game.source.url)
             st.caption(f"NBA observation · {eastern_time(game.source.observed_at)}")
+        if forecast and not started and forecast.source:
+            st.link_button("View NBA season schedule source", forecast.source.url)
+            st.caption(f"Final-score history observed · {eastern_time(forecast.source.observed_at)}")
         if market_source:
             st.link_button("View Kalshi event data", market_source.url)
             st.caption(f"Kalshi observation · {eastern_time(market_source.observed_at)}")
@@ -131,7 +147,7 @@ def render_matchup(
 
 def show_replay() -> None:
     try:
-        matchup = replay.load_replay(replay.DEFAULT_SNAPSHOT)
+        matchup = replay.load_replay(replay.DEFAULT_SNAPSHOT, history_path=replay.DEFAULT_HISTORY)
     except replay.ReplayError as error:
         st.error(str(error))
         return
@@ -163,6 +179,7 @@ def show_live() -> None:
     )
     if st.button("Refresh live data"):
         live_slate.clear()
+        elo_history.clear()
         st.rerun()
 
 
