@@ -107,6 +107,49 @@ class CliTest(unittest.TestCase):
             self.assertEqual(code, 0)
             self.assertIn("Resolved: 0; awaiting a final result: 1", out)
 
+    def test_export_never_overwrites_the_observation_log(self):
+        # Issue #8.
+        import os
+
+        with TemporaryDirectory() as directory:
+            folder = Path(directory)
+            log = folder / "observations.csv"
+            schedule = folder / "schedule.json"
+            synthetic_schedule(schedule)
+            run("snapshot", "--replay", "--log", str(log))
+            original = log.read_bytes()
+
+            aliases = [log, folder / "." / "observations.csv"]
+            link = folder / "link.csv"
+            try:
+                os.symlink(log, link)
+                aliases.append(link)
+            except (OSError, NotImplementedError):
+                pass  # symlinks need extra privileges on Windows
+
+            cwd = os.getcwd()
+            os.chdir(folder)
+            try:
+                aliases.append(Path("observations.csv"))  # relative alias
+                for command in ("evaluate", "paper"):
+                    for alias in aliases:
+                        with self.subTest(command=command, alias=str(alias)):
+                            code, _, err = run(command, "--log", str(log), "--schedule-file",
+                                               str(schedule), "--include-replay", "--out", str(alias))
+                            self.assertEqual(code, 1)
+                            self.assertIn("observation log", err)
+                            self.assertEqual(log.read_bytes(), original)
+            finally:
+                os.chdir(cwd)
+
+            separate = folder / "results.csv"
+            for command in ("evaluate", "paper"):
+                code, _, _ = run(command, "--log", str(log), "--schedule-file", str(schedule),
+                                 "--include-replay", "--out", str(separate))
+                self.assertEqual(code, 0)
+                self.assertTrue(separate.read_text(encoding="utf-8").startswith("game_id,"))
+            self.assertEqual(log.read_bytes(), original)
+
     def test_missing_inputs_fail_with_a_readable_error(self):
         with TemporaryDirectory() as directory:
             missing = str(Path(directory) / "none.csv")

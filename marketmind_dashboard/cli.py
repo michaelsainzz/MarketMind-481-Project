@@ -16,6 +16,7 @@ import argparse
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 import json
+import os
 from pathlib import Path
 import sys
 from typing import Sequence
@@ -68,7 +69,24 @@ def _snapshot(args: argparse.Namespace) -> int:
     return 0
 
 
+def _same_file(first: Path, second: Path) -> bool:
+    """True when two paths name one file, including relative and symlink aliases."""
+    try:
+        if first.exists() and second.exists():
+            return os.path.samefile(first, second)
+    except OSError:
+        pass
+    return first.resolve() == second.resolve()
+
+
+def _check_out(args: argparse.Namespace) -> None:
+    if args.out is not None and _same_file(args.out, args.log):
+        raise DataError(f"--out {args.out} is the observation log {args.log}; "
+                        "choose a separate CSV so the log is not overwritten")
+
+
 def _resolved(args: argparse.Namespace):
+    _check_out(args)
     observations = evaluation.read_observations(args.log)
     schedule = _schedule(args.schedule_file)
     print(f"NBA results: {schedule.source.url} observed {schedule.source.observed_at.isoformat()}")
