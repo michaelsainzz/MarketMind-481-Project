@@ -36,8 +36,16 @@ and require pregame timestamps for claims of prospective performance. Keep
 synthetic fixtures and demo replays out of prospective result counts unless
 they reproduce an independently logged prospective observation.
 
-The proposed November 30-day paper-trading experiment is deferred. A short NBA
+The proposed November 30-day paper-trading experiment is deferred. NBA-003
+adds only a simulated ledger over the logged pregame observations (one YES
+contract at the observed ask when the model edge meets a declared threshold,
+settled on the NBA final; fees, slippage and ask size not modeled). A short NBA
 sample cannot establish profitability or superiority over the market.
+
+Implementation: `marketmind_dashboard/evaluation.py` (log, outcomes, metrics),
+`paper.py` (ledger) and `cli.py`. The market favorite is the higher YES ask;
+equal asks are ties, excluded and counted. The market Brier score normalizes
+the two asks to sum to one.
 
 ## Bootstrap verification boundary
 
