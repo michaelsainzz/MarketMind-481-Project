@@ -40,7 +40,10 @@ For December 8, defer other sports and markets, NBA spreads and player props,
 the watchlist, scheduled scans, paper portfolio, and 30-day experiment. The
 release is read-only. A bounded LLM explanation is a conditional addition
 if the course requires runtime LLM use and provider access is confirmed.
-Keep model inputs, predictions, and numerical calculations in Python.
+Keep model inputs, predictions, and numerical calculations in Python. If the
+runtime explanation ships, it can summarize the existing forecast and cite the
+recorded inputs and Kalshi observation. The forecast and market comparison
+remain available when the explanation is unavailable.
 
 ## Delivery checkpoints
 
