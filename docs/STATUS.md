@@ -1,8 +1,9 @@
 # Current handoff — December 1, 2026
 
-**Active release: NBA pregame winner forecasts, Tuesday, December 8.**
-Start with [PROJECT.md](PROJECT.md). GitHub contains the agent workflow and data
-verification record. [PR #4](https://github.com/michaelsainzz/MarketMind-481-Project/pull/4) includes NBA-002 and the NBA-004 offline dashboard.
+**Active release: Phase 0 NBA pregame winner forecasts, Tuesday, December 8.**
+See [course scope and product direction](PROJECT.md). The next build slice is
+[NBA-006 Elo and forecast export](tasks/NBA-006.md), followed by
+[NBA-005 release verification](tasks/NBA-005.md).
 
 ## Evidence available
 
@@ -12,16 +13,24 @@ real Indiana–Cleveland match. The NBA season schedule includes final scores fo
 CDN and stats hosts had access issues on the tested machine, so use the verified
 schedule origin for the next implementation step and keep a replay fallback.
 
-## Active build queue
+[PR #4](https://github.com/michaelsainzz/MarketMind-481-Project/pull/4) merged
+the shared matcher and offline replay. [PR #9](https://github.com/michaelsainzz/MarketMind-481-Project/pull/9)
+merged the live dashboard, scores, observed Kalshi asks and pregame evaluation
+path at `f7943b4`. Its merge record reports separate re-review of `7ea6a14`
+and 68 passing application tests. These checks cover the merged component,
+while the combined Elo path and prospective forecast sample still need evidence.
+The optional local paper ledger is on main and has limited fill assumptions.
 
-| Task | Outcome | Dependency | State |
+## Active Phase 0 build queue
+
+| Task | Outcome | Dependencies | State |
 | --- | --- | --- | --- |
-| NBA-001 | Verify public feeds, one matchup and results availability | — | Smoke check passed |
-| NBA-002 | Shared data shape, source reads, Kalshi event parsing, and deterministic pregame matching/gating | NBA-001 | Separate review passed in PR #4 |
-| NBA-003 | Live NBA/Kalshi slate, observation log, outcome evaluation and simulated paper trading (Dustin) | NBA-002 | Implemented on `feat/nba-003-market-eval`; Live scores and fixes for #5–#8 verified; release integration review pending |
-| NBA-006 | Build the chronological Elo model and forecast export (formerly NBA-003) | Shared data shape | Not started in repo; suggested owner Michael |
-| NBA-004 | Build the Streamlit matchup view and replay mode | Shared data shape; integration needs NBA-002/003 | Offline replay uses the shared matcher in PR #4; Elo and live integration pending |
-| NBA-005 | Review the combined app, collect early outcomes, and rehearse the release | NBA-002–004 | Pending |
+| [NBA-001](tasks/NBA-001.md) | Verify public feeds, one matchup and results availability | — | Smoke check recorded |
+| [NBA-002](tasks/NBA-002.md) | Shared records, public reads and deterministic pregame matching | NBA-001 | Merged in PR #4 after separate review |
+| [NBA-003](tasks/NBA-003.md) | Live slate, observation log, outcome evaluation and optional local ledger | NBA-002 | Merged in PR #9 after separate re-review |
+| [NBA-004](tasks/NBA-004.md) | Streamlit matchup view and replay | NBA-002; live extension via NBA-003 | Replay merged in PR #4 and live view in PR #9. Forecast wiring remains in NBA-006 |
+| [NBA-006](tasks/NBA-006.md) | Implement and connect chronological Elo, replay forecast and CSV output | NBA-002/003/004 | Pending on main. Suggested lead Michael, with data and UI handoffs |
+| [NBA-005](tasks/NBA-005.md) | Verify combined app, report available prospective results and rehearse release | NBA-002/003/004/006 | Pending integrated forecast. Rehearsal and collection prep can start in parallel |
 
 For the shared data shape, carry the NBA game ID, schedule date, UTC tipoff,
 status and canonical teams. Attach a market observation with its ticker,
@@ -32,6 +41,7 @@ Use [ORCHESTRATION.md](ORCHESTRATION.md) for parallel assignments and review.
 
 The November setup added the agent instructions, one accountable PM,
 specialist work in separate worktrees, a separate review pass, and repository
-CI. The [old backlog](product/BACKLOG.md) is retained for history. Application
-integrations, evaluation runs, and cross-provider orchestration have yet to be
-demonstrated.
+CI. The [product backlog](product/BACKLOG.md) records proposed post-MVP work
+and preserves the historical November stories. The December release defers
+richer data and modeling, runtime research, slate-wide decisions, the paper
+portfolio and the prospective 30-day experiment.

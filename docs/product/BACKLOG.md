@@ -1,7 +1,61 @@
 # MarketMind epics and stories
 
-> **Historical November backlog.** The MM stories below are deferred for the
-> December 8 release. Use the NBA tasks in [current status](../STATUS.md).
+Phase 0 work lives in [current status](../STATUS.md). The proposed post-MVP
+stories below follow the [product direction](../PROJECT.md) and
+[evaluation protocol](../EVALUATION.md). Leads are suggestions pending team
+agreement. P0 establishes the evidence and model comparison, P1 completes the
+decision-support journey. No post-MVP dates or spending are authorized.
+
+## Proposed NBA-first backlog
+
+| ID / Phase | User outcome | Basis and dependencies | Suggested lead / priority / state |
+| --- | --- | --- | --- |
+| MM-901 / 1 | As a forecaster, I can reconstruct the NBA evidence available at a past decision. | Current direction; Phase 0 data contract. Resolve sources, access and historical availability. Technical enabler. | Dustin / P0 / Proposed |
+| MM-902 / 2 | As an evaluator, I can measure whether richer NBA-only models add skill over Elo. | Current direction; NBA-006 and MM-901. | Michael / P0 / Blocked |
+| MM-903 / 3 | As an evaluator, I can measure whether quote inputs improve forecasts beyond NBA data or quotes alone. | Current direction; MM-902 plus timestamped, validated quote coverage. | Michael / P0 / Blocked |
+| MM-904 / 4 | As a researcher, I can see sourced reasoning, uncertainty and skip explanations. | Current direction and MM-301–304; MM-901, forecast interfaces from MM-902/903 and confirmed provider/tool limits. | Michael / P1 / Blocked |
+| MM-905 / 5 | As a user, I can compare qualified NBA markets across an entire eligible slate. | Current direction and MM-503; MM-903/904 and validated live market access. | Jeremy / P1 / Blocked |
+| MM-906 / 6 | As a paper user, I can compare hypothetical allocations and holding cash under declared risk assumptions. | Current direction and MM-601–603; MM-905, executable snapshot coverage and agreed risk/fill rules. | Dustin / P1 / Blocked |
+| MM-907 / 7 | As an evaluator, I can reproduce comparative forecasts, research quality and paper risk results. | Current direction and MM-701–703; protocol planning can start early. Full prospective results depend on MM-901–906 and elapsed collection. | Michael / P0 / Proposed protocol, blocked collection |
+
+### Acceptance by story
+
+- **MM-901.** Version and validate timestamped team, player and contextual
+  evidence. Record source, publication/retrieval time, coverage, and missing or
+  conflicting data. An as-of fixture shows late information is excluded.
+- **MM-902.** Version the feature set and model. Reproduce chronological
+  holdout results against Elo with the same games and cutoffs, report
+  calibration and missing coverage, and test target leakage and cold starts.
+- **MM-903.** Reproduce a separately labeled quote-informed model and
+  quote-only benchmark beside the NBA-only variants. Align cutoffs and
+  cohorts, preserve raw asks, and record stale/missing quote treatment.
+- **MM-904.** Use a bounded, manually invoked tool loop. Store sources,
+  evidence times, tool trace and stop reason. Verify that conflicting,
+  unavailable or unsupported evidence triggers an uncertainty or skip path.
+  Test the same inputs with and without research before claiming added value.
+- **MM-905.** Enumerate the eligible NBA slate, preserve original quote and
+  forecast times, and record inclusion, exclusion and ranking rules. Empty
+  or stale slates produce explicit results and no forced selections.
+- **MM-906.** Reconcile deterministic simulated cash, positions, fills and
+  settlement with a repeatable risk report. Exercise poor liquidity, excess
+  or correlated exposure, changed quotes, fees, slippage and unresolved
+  outcomes. Include the ability to hold cash.
+- **MM-907.** Freeze and version a matched protocol before collection.
+  Report actual window, sample sizes, discrimination and calibration,
+  research evidence quality, and risk/returns under common assumptions.
+  Label interim, historical and prospective results. Report negative
+  outcomes and uncertainty. Full 30-day reporting takes 30 days after
+  protocol and collection readiness.
+
+A separate reviewer checks each implemented slice against its acceptance
+criteria and recorded evidence before merge. Confirm suggested ownership,
+data access, provider limits, and financial simulation assumptions as the
+dependent stories approach readiness.
+
+## Historical November backlog
+
+The original proposal's stories and their November planning states follow.
+The first implementation and milestone references below belong to that plan.
 
 Version 1 — November 5, 2026. This is a proposed delivery backlog derived from the accepted scope, not a record of shipped features or approved sprint commitments. All application stories are unimplemented. Suggested leads reflect PROJECT.md and do not assign people without their agreement.
 

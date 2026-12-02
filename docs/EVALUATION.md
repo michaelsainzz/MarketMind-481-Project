@@ -25,48 +25,91 @@ limitations and learning effects. Do not infer productivity gains without a
 measured comparison baseline. Avoid claiming agents wrote 100% of the project
 unless the evidence supports that statement.
 
-## December 8 evaluation
+## December 8 course evaluation (Phase 0)
 
-Record pregame predictions and market observations with their cutoffs and source
-timestamps. For each resolved game, report whether the forecast favorite won.
-Report sample size and missing observations. Use the same games and comparable
-observation times for a head-to-head market-favorite comparison, with a declared
-price basis and ties policy. Label chronological historical tests as backtests
-and require pregame timestamps for claims of prospective performance. Keep
-synthetic fixtures and demo replays out of prospective result counts unless
-they reproduce an independently logged prospective observation.
+Verify the chronological Elo baseline, live matchup and dashboard, and CSV
+observation and outcome path. Exercise missing or ambiguous quotes, stale
+data, a game crossing tipoff, and upstream failure. Report the actual
+observation window, counts and limitations. Label historical tests as
+backtests and saved or synthetic cases as replay or test evidence. Keep
+them outside prospective counts. A small sample can demonstrate the
+collection path and report descriptive results.
 
-The December 8 release defers the paper portfolio and the proposed November
-30-day experiment. The NBA-003 branch includes an optional local simulation
-over logged pregame observations. It uses one YES contract at the observed ask
-when the model edge meets a declared threshold, settling on the NBA final.
-Fees, slippage and ask size are outside the simulation. A short NBA sample
-cannot establish profitability or superiority over the market.
+[NBA-003](tasks/NBA-003.md) implements the observation and evaluation path in
+[evaluation.py](../marketmind_dashboard/evaluation.py) and
+[cli.py](../marketmind_dashboard/cli.py). Prospective rows need a scheduled
+NBA game and NBA observation and record times strictly before tipoff. When
+present, `collection_started_at` bounds observation times along with
+`logged_at`. Legacy rows may omit collection start. An eligible market row
+also requires both matched YES asks and a pregame quote observation within
+the collection window. A model row requires both probabilities and a pregame
+forecast cutoff at or before recording time. The cutoff may precede
+collection start. Only NBA finals with usable scores and matching game
+identity resolve outcomes.
 
-Implementation: `marketmind_dashboard/evaluation.py` (log, outcomes, metrics),
-`paper.py` (ledger) and `cli.py`. The market favorite is the higher YES ask;
-equal asks are ties, excluded and counted. The market Brier score normalizes
-the two asks to sum to one.
+Each metric uses one eligible row per game. Market metrics take the latest
+market row, model metrics take the latest forecast row, and the head-to-head
+takes the latest row holding both. Report these denominators, data coverage,
+unresolved games and ties. Higher YES ask defines the market favorite. Equal
+asks and model probabilities of 50% count as ties and are excluded from the
+corresponding favorite accuracy. Brier score uses the model probability or the
+home YES ask divided by the sum of both asks. Retain the original prices
+alongside this market proxy. In-game asks and scoreboard scores stay outside
+pregame evaluation.
 
-Pregame proof. Each log row carries `collection_started_at` (snapshot run
-start), `nba_observed_at` and `market_observed_at` (when each public response
-arrived) and `logged_at` (recorded after the reads). A live row qualifies only
-if the NBA status was scheduled, the required timestamps are present and
-ordered (start ≤ observations ≤ `logged_at`), and every one is strictly before
-tipoff. `logged_at < tipoff` proves the observation and any forecast existed
-before the game. Replay rows are recorded later, so only their observation
-timestamps are checked, and they stay out of prospective metrics by default.
+The optional NBA-003 [local ledger](../marketmind_dashboard/paper.py) uses
+paired rows and simulates at most one YES contract per game at the observed
+ask when the declared edge threshold is met. It reports gross settled results
+and open trades. Fees, slippage and quoted size are outside that ledger. The
+December 8 submission defers the portfolio and the 30-day experiment.
 
-Sample selection. Each metric uses its own latest eligible row per game:
-market metrics the latest pregame market row, model metrics the latest pregame
-forecast row (with or without Kalshi coverage), and the head-to-head the latest
-row holding both. A later one-sided row never erases an earlier pair. Each game
-counts once per metric, and the summary reports each metric's sample size. The
-paper ledger trades only on the paired sample.
+## Post-MVP product evaluation (Phases 1–7)
 
-## Bootstrap verification boundary
+Start designing the protocol with the richer NBA dataset and freeze it before
+prospective collection. Version the eligible game and contract rules, decision
+time and quote freshness, split dates, feature availability, model and prompt
+versions, selection policies, metrics, and missing-data and skip rules. Keep
+source references, publication and retrieval times, decisions, outcomes, and
+reasons for exclusions. For backtests, use chronological training, validation
+and held-out windows or walk-forward testing. At each decision use information
+demonstrably available then. Reserve future injury, lineup, result and quote
+updates for later time windows. Report fixtures, backtests and prospective
+observations as distinct cohorts.
 
-The repository check verifies instruction imports, workflow-copy consistency,
-required files, and Python syntax. It does not test any market integration,
-research quality, profitability, or installed coding tool. There is no product
-test suite or completed product experiment at bootstrap.
+Compare NBA-only Elo, advanced NBA-only forecasting, a quote-only market
+benchmark, and a separately labeled market-informed model. Score the variants
+on the same eligible resolved games and decision times. Report standalone
+coverage and exclusions alongside matched results. Record the conversion from
+quotes to the market probability proxy and retain executable prices separately.
+Report winner accuracy, Brier score, log loss and calibration with sample sizes
+and uncertainty. Explain ties, missing data and sparse calibration bins.
+
+Evaluate the runtime research agent by pairing runs with and without tool-based
+research on the same games, cutoffs, base forecasts and decision policy. Record
+whether research changed evidence, estimates, rankings or skips. Review a
+declared sample for citation support, factual accuracy, source freshness,
+contradictions and usefulness. Include tool failures, unsupported claims,
+abstentions, latency and known usage costs. Evaluate market-wide coverage and
+skips on the full eligible slate.
+
+Evaluate paper allocation with the same eligible opportunities, timestamps,
+starting capital and cost assumptions across policies, including a cash-only
+reference and a declared market-based policy. Freeze position and correlated
+exposure limits, quote freshness and depth, fees, slippage, fill rules and
+settlement treatment. Include partial fills and skips, capital tied up,
+concentration, worst loss, drawdown, gross and net P&L, and unresolved exposure.
+Track research costs separately and show the combined result if costs are
+known. Use deterministic calculations, stress test worse fills and adverse
+outcomes, and keep all execution simulated.
+
+The [November proposal](product/BRIEF.md) preserves its 30-day design and
+historical target. A prospective 30-day report requires 30 elapsed days after
+the protocol and end-to-end collection workflow are ready. Report actual
+interim windows and coverage and publish negative and inconclusive results.
+
+## Verification boundary
+
+`python scripts/check_repo.py` verifies repository structure, instruction
+imports, workflow-copy consistency and Python syntax. Application tests and
+recorded live/replay checks provide separate product evidence. See
+[STATUS.md](STATUS.md) and the linked task records for revision-specific results.

@@ -3,19 +3,22 @@
 CPSC 481 project by Michael Angelo Sainz, Jeremy Pham, and Dustin Demetria.
 **Course release target: Tuesday, December 8, 2026.**
 
-MarketMind forecasts NBA game winners before tipoff and compares its estimates
-with the corresponding Kalshi winner contract prices. NBA results feed a
-Python Elo model. A single Streamlit page shows the forecast, the market price,
-and the inputs behind each. The planned demo will replay a saved pregame matchup.
+MarketMind aims to help people make evidence-based decisions about prediction
+markets. It starts with NBA winner contracts on Kalshi. The longer-term goal is
+for a research agent to gather and cite timely evidence, compare statistical
+forecasts with market prices, and explain uncertainty and risk across a slate.
+Users could then compare hypothetical allocations, including holding cash, in
+a paper-only portfolio. Other prediction-market domains are a future ambition.
 
-**Status:** The dashboard replays one verified pregame matchup and, in
-"Live today" mode, gates today's NBA games against current Kalshi asks
-(NBA-003). A command line logs pregame observations and evaluates them
-against NBA finals. The Elo forecast is pending. The branch also provides an
-optional local paper-trading experiment that needs model forecasts.
+**December 8 course release (Phase 0).** Complete a chronological NBA-only Elo
+baseline and verify it through the Streamlit dashboard and timestamped
+evaluation export. The dashboard on main already replays a saved matchup and
+shows live NBA scores and available Kalshi asks. The CLI logs pregame
+observations and evaluates them against NBA finals. Elo is still pending, so
+the checked-in replay and current live view can show quotes without a forecast.
 
-- [Current scope and release plan](docs/PROJECT.md)
-- [Build queue and handoff](docs/STATUS.md)
+- [Course scope and post-MVP roadmap](docs/PROJECT.md)
+- [Current handoff and active tasks](docs/STATUS.md)
 - [Verified NBA and Kalshi data sample](docs/tasks/NBA-001.md)
 - [Agent instructions](AGENTS.md) and [PM coordination](docs/ORCHESTRATION.md)
 - [Evaluation plan](docs/EVALUATION.md)

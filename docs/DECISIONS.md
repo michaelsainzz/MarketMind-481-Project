@@ -11,6 +11,29 @@ November plan as context. Add a runtime explanation only if required for the
 course and feasible with confirmed access. See [scope](PROJECT.md) and
 [verified feeds](tasks/NBA-001.md).
 
+## December 1, 2026 — NBA first and agentic decision support after the MVP
+
+Michael confirmed the broader product direction from the *Define Project
+Goals* discussion. December 8 remains Phase 0 and keeps the current NBA-only,
+read-only course scope. NBA-003 retains the live, logging and evaluation slice
+merged in PR #9, including its optional local ledger. NBA-006 retains the Elo
+and forecast export slice. NBA-005 owns the combined release checks and review.
+The release defers the portfolio and 30-day experiment.
+
+After the MVP, sequence richer as-of NBA evidence, advanced NBA-only
+forecasting, a separately benchmarked market-informed forecast, bounded
+runtime tool-calling research, market-wide analysis, paper risk and allocation,
+and system evaluation. Elo remains an NBA-only baseline. Compare performance
+on matched outcomes and times against a market-only benchmark and measure
+the research agent's incremental contribution. The plan treats improved
+prediction and decision quality as hypotheses. Preserve the November proposal
+and its story IDs. Broader category support stays a future ambition.
+
+Provider and approved source access, data coverage, paper-risk settings and the
+prospective collection window remain open for their dependent tasks. Suggested
+owners are pending team agreement. This planning change authorizes no feature
+implementation, paid requests, or order execution.
+
 ## Bootstrap: shared instructions and repository workflows
 
 Keep shared rules in AGENTS.md. Use CLAUDE.md and GEMINI.md imports.
