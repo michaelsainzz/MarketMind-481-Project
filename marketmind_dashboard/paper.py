@@ -65,8 +65,8 @@ class PaperSummary:
             f"{self.games_considered}",
             f"Trades: {self.trades} (settled {self.settled}, open {self.open}); "
             f"settled wins: {self.wins}",
-            f"Settled cost {self.cost_cents}¢, payout {self.payout_cents}¢, gross P&L "
-            f"{self.pnl_cents}¢, return on cost {roc}",
+            f"Settled cost {self.cost_cents:f}c, payout {self.payout_cents:f}c, gross P&L "
+            f"{self.pnl_cents:f}c, return on cost {roc}",
             "A short sample cannot establish profitability.",
         ]
 

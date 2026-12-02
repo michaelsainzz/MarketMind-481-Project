@@ -1,0 +1,100 @@
+"""NBA-003 CLI, run offline. The schedule's final score is SYNTHETIC."""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+from marketmind_dashboard import cli, evaluation
+
+
+def synthetic_schedule(path: Path, *, status: int = 3) -> None:
+    def team(code, city, name, score):
+        record = {"teamId": 1, "teamTricode": code, "teamCity": city, "teamName": name}
+        if status == 3:
+            record["score"] = score
+        return record
+
+    payload = {"leagueSchedule": {"seasonYear": "2026-27", "gameDates": [{
+        "gameDate": "12/01/2026 00:00:00",
+        "games": [{
+            "gameId": "0022600319",
+            "gameDateTimeUTC": "2026-12-02T00:00:00Z",
+            "gameStatus": status,
+            "gameStatusText": "Final" if status == 3 else "7:00 pm ET",
+            "homeTeam": team("CLE", "Cleveland", "Cavaliers", 101),
+            "awayTeam": team("IND", "Indiana", "Pacers", 99),
+        }],
+    }]}}
+    path.write_text(json.dumps({
+        "source_url": "https://example.invalid/synthetic-schedule.json",
+        "observed_at": "2026-12-02T06:00:00+00:00",
+        "payload": payload,
+    }), encoding="utf-8")
+
+
+def run(*argv: str) -> tuple[int, str, str]:
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        code = cli.main(list(argv))
+    return code, out.getvalue(), err.getvalue()
+
+
+class CliTest(unittest.TestCase):
+    def test_replay_snapshot_then_evaluate_and_paper_offline(self):
+        with TemporaryDirectory() as directory:
+            log = Path(directory) / "observations.csv"
+            schedule = Path(directory) / "schedule.json"
+            results = Path(directory) / "results.csv"
+            synthetic_schedule(schedule)
+
+            code, out, _ = run("snapshot", "--replay", "--log", str(log))
+            self.assertEqual(code, 0)
+            self.assertIn("Logged 1 replay observation", out)
+            self.assertEqual(evaluation.read_observations(log)[0].mode, "replay")
+
+            code, out, _ = run("evaluate", "--log", str(log), "--schedule-file", str(schedule))
+            self.assertEqual(code, 0)
+            self.assertIn("replay rows skipped: 1", out)
+            self.assertIn("Games with a pregame market observation: 0", out)
+
+            code, out, _ = run("evaluate", "--log", str(log), "--schedule-file", str(schedule),
+                               "--include-replay", "--out", str(results))
+            self.assertEqual(code, 0)
+            self.assertIn("Market favorite (higher YES ask) won: 1/1", out)
+            self.assertIn("CLE", results.read_text(encoding="utf-8"))
+
+            code, out, _ = run("paper", "--log", str(log), "--schedule-file", str(schedule),
+                               "--include-replay")
+            self.assertEqual(code, 0)
+            self.assertIn("no orders placed", out)
+            self.assertIn("Trades: 0", out)  # no forecast yet: nothing to trade
+
+    def test_non_final_schedule_leaves_games_unresolved(self):
+        with TemporaryDirectory() as directory:
+            log = Path(directory) / "observations.csv"
+            schedule = Path(directory) / "schedule.json"
+            synthetic_schedule(schedule, status=1)
+            run("snapshot", "--replay", "--log", str(log))
+            code, out, _ = run("evaluate", "--log", str(log), "--schedule-file", str(schedule),
+                               "--include-replay")
+            self.assertEqual(code, 0)
+            self.assertIn("Resolved: 0; awaiting a final result: 1", out)
+
+    def test_missing_inputs_fail_with_a_readable_error(self):
+        with TemporaryDirectory() as directory:
+            missing = str(Path(directory) / "none.csv")
+            code, _, err = run("evaluate", "--log", missing, "--schedule-file", missing)
+            self.assertEqual(code, 1)
+            self.assertIn("error:", err)
+            code, _, err = run("paper", "--edge", "lots", "--log", missing)
+            self.assertEqual(code, 1)
+            self.assertIn("--edge", err)
+
+
+if __name__ == "__main__":
+    unittest.main()
