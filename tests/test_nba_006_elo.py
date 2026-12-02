@@ -118,6 +118,24 @@ class EloIntegrationTest(unittest.TestCase):
         self.assertFalse(matchup.market_available)
         self.assertEqual(matchup.forecast, elo.predict(TARGET, history, cutoff=observed))
 
+    def test_newer_nba_schedule_start_blocks_both_pregame_forecast_and_market(self):
+        fetch = fetch_with(scoreboard_payload())
+        seen = CUTOFF + timedelta(seconds=2)
+        started = replace(TARGET, status=NBA_IN_PROGRESS, status_text="In progress")
+        slate = live.load_live_slate(
+            fetch=fetch, schedule_loader=lambda: schedule(final(), started, observed_at=seen),
+        )
+        matchup = slate.matchups[0]
+        self.assertEqual(matchup.game.source.observed_at, seen)
+        self.assertEqual(matchup.game.status, NBA_IN_PROGRESS)
+        self.assertFalse(matchup.market_available)
+        self.assertIsNone(matchup.forecast)
+        row = evaluation.observation_from_matchup(
+            matchup, logged_at=seen + timedelta(seconds=1), mode="live",
+        )
+        self.assertFalse(row.is_pregame_market)
+        self.assertFalse(row.has_forecast)
+
     def test_schedule_failure_keeps_live_quotes(self):
         def fail():
             raise DataError("feed unavailable")

@@ -8,7 +8,7 @@ receives only the NBA ``Game``; Kalshi data is never passed to it.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from typing import Callable
 
@@ -99,11 +99,13 @@ def load_live_slate(
     scoreboard = fetch_scoreboard(timeout=timeout, fetch=fetch)
     if (forecaster is None and schedule_loader is not None
             and any(game.is_pregame(scoreboard.source.observed_at) for game in scoreboard.games)):
-        forecaster = _elo_for_slate(scoreboard, schedule_loader)
+        scoreboard, forecaster = _elo_for_slate(scoreboard, schedule_loader)
     return build_slate(scoreboard, fetch=fetch, forecaster=forecaster, timeout=timeout)
 
 
-def _elo_for_slate(scoreboard: Scoreboard, schedule_loader: Callable[[], Schedule]) -> Forecaster:
+def _elo_for_slate(
+    scoreboard: Scoreboard, schedule_loader: Callable[[], Schedule],
+) -> tuple[Scoreboard, Forecaster]:
     try:
         schedule = schedule_loader()
     except DataError as error:
@@ -112,11 +114,29 @@ def _elo_for_slate(scoreboard: Scoreboard, schedule_loader: Callable[[], Schedul
         def unavailable(_game: Game) -> Forecast:
             raise DataError(reason)
 
-        return unavailable
+        return scoreboard, unavailable
 
     cutoff = max(scoreboard.source.observed_at, schedule.source.observed_at)
 
     def predict(game: Game) -> Forecast:
         return elo.predict(game, schedule, cutoff=cutoff)
 
-    return predict
+    if schedule.source.observed_at >= scoreboard.source.observed_at:
+        scoreboard = _apply_confirmed_starts(scoreboard, schedule)
+    return scoreboard, predict
+
+
+def _apply_confirmed_starts(scoreboard: Scoreboard, schedule: Schedule) -> Scoreboard:
+    """Fail closed when newer NBA history confirms a scheduled matchup started."""
+    started = {
+        (game.game_id, game.schedule_date, game.home.code, game.away.code): game
+        for game in schedule.games if not game.is_scheduled
+    }
+    games = []
+    for game in scoreboard.games:
+        confirmation = started.get((game.game_id, game.schedule_date, game.home.code, game.away.code))
+        if game.is_scheduled and confirmation is not None:
+            game = replace(game, status=confirmation.status, status_text=confirmation.status_text,
+                           source=schedule.source)
+        games.append(game)
+    return replace(scoreboard, games=tuple(games))

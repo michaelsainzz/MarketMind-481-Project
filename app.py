@@ -62,7 +62,7 @@ def render_matchup(
             (score.away, score.home) if score else (None, None),
         ):
             column.metric(f"{team.label} · score", points if points is not None else "Unavailable")
-        if game.source:
+        if score is not None and game.source:
             st.caption(f"Score observed · {eastern_time(game.source.observed_at)}")
 
     st.header("Win forecast")
@@ -135,7 +135,7 @@ def render_matchup(
 
     with st.expander("Sources"):
         if game.source:
-            st.link_button("View NBA scoreboard data", game.source.url)
+            st.link_button("View NBA matchup source", game.source.url)
             st.caption(f"NBA observation · {eastern_time(game.source.observed_at)}")
         if forecast and not started and forecast.source:
             st.link_button("View NBA season schedule source", forecast.source.url)
