@@ -1,9 +1,26 @@
-# December 8 release scope
+# MarketMind product direction and December 8 scope
 
-**MarketMind: NBA pregame winner forecasts with Kalshi prices.** This is the
-current course release scope, adopted December 1, 2026. It supersedes the broad
-Kalshi release plan documented in the November [brief](product/BRIEF.md) and
-[backlog](product/BACKLOG.md).
+MarketMind's product goal is agentic predictive analytics and decision support
+for prediction markets, beginning with NBA winner contracts on Kalshi. A user
+should be able to see what the data supports, how a forecast compares with the
+market, and where uncertainty warrants a skip. The product hypothesis is that
+timely NBA data and auditable research improve forecasts or decisions on
+comparable opportunities. Measure the contribution of each component before
+claiming an improvement.
+
+A future paper user with a hypothetical $1,000 budget could inspect the eligible
+NBA slate, review forecasts and their evidence, and compare simulated allocations
+and downside with holding cash. NBA is the first domain. Reusable market,
+evidence, and evaluation interfaces could support other Kalshi categories once
+their data and settlement rules are validated. The
+[November proposal](product/BRIEF.md) records the earlier broad-market design.
+
+## December 8 course release (Phase 0)
+
+Complete and verify the existing NBA pregame winner forecast path for the
+December 8, 2026 submission. Integrate the chronological Elo baseline with
+the existing live NBA/Kalshi integration, dashboard and evaluation export,
+then demonstrate the combined path with reproducible evidence.
 
 ## Demo
 
@@ -36,10 +53,11 @@ asks when available. In-game prices are excluded from pregame evaluation.
   A separate reviewer checks the integrated path, matching and pregame cutoff
   before release. See [status](STATUS.md) for the active work queue.
 
-## Release boundaries
+## Course release boundaries
 
 For December 8, defer other sports and markets, NBA spreads and player props,
-the watchlist, scheduled scans, paper portfolio, and 30-day experiment. The
+the watchlist, scheduled scans, paper portfolio, and 30-day experiment.
+The optional one-contract local ledger already on main is a limited experiment. The
 release is read-only. A bounded LLM explanation is a conditional addition
 if the course requires runtime LLM use and provider access is confirmed.
 Keep model inputs, predictions, and numerical calculations in Python. If the
@@ -51,8 +69,8 @@ remain available when the explanation is unavailable.
 
 | Target | Deliverable |
 | --- | --- |
-| Dec 1 | Verify both public feeds, one exact team-winner match, and historical result availability |
-| Dec 2–3 | Agree on the data shape, then build data/matching, Elo, and Streamlit in parallel |
+| Dec 1 evidence | Public feeds, exact matchup and final-score availability recorded in NBA-001. Shared matching, replay and live integration merged through PRs #4 and #9 |
+| Dec 2–3 target | Implement NBA-006 Elo and wire it into the dashboard and CLI. Prepare NBA-005 rehearsal and sample collection in parallel |
 | Dec 4 | Integrate and review a working end-to-end matchup |
 | Dec 5–6 | Capture pregame forecasts, log resolved games, and prepare replay |
 | Dec 7 | Freeze features, verify a fresh install, and rehearse live and replay modes |
@@ -61,3 +79,24 @@ remain available when the explanation is unavailable.
 Suggested areas of ownership: Dustin for data and matching, Michael for forecast
 and evaluation, Jeremy for Streamlit. The PM coordinates integration and separate
 review. The team confirms individual assignments.
+
+## Proposed post-MVP delivery sequence
+
+Phases express dependencies and validation goals. Dates, staffing and provider
+access depend on team confirmation. Evaluation design starts alongside data
+planning and prospective collection begins after the full protocol is ready.
+
+| Phase | Deliverable and exit evidence |
+| --- | --- |
+| 1. Richer NBA data | Timestamped, source-linked team and player statistics and context such as rest, injuries and lineups. Preserve availability times and measure historical coverage. |
+| 2. Advanced statistics | Train and evaluate richer NBA-only statistical or ML models on chronological holdouts against Elo. Report calibration, coverage and uncertainty. |
+| 3. Market-informed forecasts | Evaluate a separately labeled quote-informed model against NBA-only variants and a quote-only benchmark on matched games and decision times. Preserve raw asks separately. |
+| 4. Runtime research agent | Start with one bounded tool-calling workflow for approved sources. Record citations, timestamps, tool calls and stop reasons. Test its incremental contribution with and without research. |
+| 5. Market-wide NBA analysis | Analyze the eligible NBA slate on demand with auditable inclusion, freshness, coverage and skip reasons. |
+| 6. Paper portfolio and risk | Simulate budget allocation and holding cash under explicit exposure, fill, fee, liquidity and settlement assumptions. Reconcile the ledger and test adverse scenarios. |
+| 7. System evaluation | Report forecast skill, calibration, research quality and simulated risk/returns against declared baselines. Separate backtests from prospective outcomes. |
+
+The runtime research agent is a product capability. Development agents
+coordinate repository work through [ORCHESTRATION.md](ORCHESTRATION.md).
+Deterministic code owns probability and portfolio calculations. See the
+[active backlog](product/BACKLOG.md) and [evaluation protocol](EVALUATION.md).
