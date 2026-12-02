@@ -27,6 +27,17 @@ unresolved choices required by the dependent work, while advancing independent
 work. Do not assign dates or human commitments. Runtime product research agents
 are a separate architecture decision from the coding agents in this workflow.
 
+## Multiple collaborators
+
+Michael, Jeremy and Dustin each run their own agents against the repository.
+This workflow coordinates the agents inside one collaborator's session; it does
+not control other sessions. Treat the invoking collaborator as the requester
+(“Michael” below means whoever directs the session). Before splitting work,
+fetch origin and check open PRs, remote branches and STATUS.md so that workers
+do not duplicate or overwrite another collaborator's in-flight task. Report
+overlaps to the requester; do not edit, merge or comment on others' branches
+or PRs without the requester's instruction.
+
 ## Specialist roles
 
 | Role | Responsibility | Expected handoff |
@@ -59,8 +70,10 @@ Do not claim GPT/Claude/Gemini participation unless each was actually invoked.
    cannot expand scope, change shared interfaces or mark other tasks complete.
 4. Resolve shared interfaces before parallel dependent implementation. Parallel
    read-only analysis is safe; simultaneous writers require separate worktrees
-   and nonoverlapping ownership. The PM owns shared backlog, STATUS and decision
-   files. If isolation is unavailable, serialize writes instead of sharing a
+   and nonoverlapping ownership. Within a session the PM owns that session's
+   edits to the shared backlog, STATUS and decision files; other collaborators'
+   sessions edit them too, so keep edits to your task's rows and rebase on the
+   latest origin/main before pushing. If isolation is unavailable, serialize writes instead of sharing a
    mutable checkout. Do not have workers switch the coordinator's branch.
 5. Integrate focused worker commits sequentially, preserving others' work.
    Resolve conflicts explicitly, inspect the combined diff, and run behavior and

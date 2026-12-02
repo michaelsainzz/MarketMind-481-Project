@@ -4,6 +4,17 @@
 
 Build MarketMind: NBA Winner Forecasts for CPSC 481, due December 8, 2026. Read `docs/PROJECT.md` and `docs/STATUS.md` before a task. Treat current user instructions as authoritative. This folder may retain the historical CourtIQ name; the product and repository are MarketMind.
 
+## Multiple collaborators and agents
+
+MarketMind has three human collaborators (Michael Angelo Sainz, Jeremy Pham, and Dustin Demetria). Each runs their own coding agents (Claude Code, Codex, Gemini, or others) against the same GitHub repository, often at the same time. Your session is one of several; you do not see the others.
+
+- Identify whose session this is from the user and the Git identity; do not assume the requester is Michael. Standing authorizations in this file apply to whichever collaborator invokes you, within their assigned task.
+- Before starting, `git fetch` and compare with `origin/main`, then check open PRs, remote branches and the task queue in `docs/STATUS.md` for overlapping work. If another collaborator's branch or PR already covers the task or the files, coordinate through your user instead of duplicating or overwriting it.
+- Work only on your own branch, branched from current `origin/main`. Never push to, rebase, force-push, close, or merge another collaborator's branch or PR unless your user explicitly asks and that collaborator has agreed.
+- Shared files (`docs/STATUS.md`, `docs/DECISIONS.md`, the data shape, backlog) are edited by many sessions. Make small additive edits limited to your task's rows or sections, rebase on the latest `origin/main` before pushing, and resolve conflicts by keeping both sides' facts.
+- "One accountable PM" in the orchestration docs means one per session or task, not one for the whole project. Do not mark another collaborator's task done, reassign it, or change its scope.
+- Do not contact teammates or post on their PRs or issues unless your user asks you to. Report suspected overlaps or conflicts to your user.
+
 ## Work loop
 
 - Inspect the relevant files and current Git changes before editing; preserve unrelated user work.

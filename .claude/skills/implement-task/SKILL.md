@@ -8,7 +8,11 @@ description: Implement a scoped MarketMind feature or fix with observable accept
 1. Read AGENTS.md, PROJECT.md, STATUS.md, and the current task/issue.
 2. Inspect the working tree. Identify acceptance criteria and affected behavior.
    Make routine choices within scope; surface only material blockers.
-3. Use a focused branch or assigned worktree. Record the starting commit,
+   Other collaborators run their own agents on this repository: fetch origin,
+   check open PRs, remote branches and STATUS.md for overlapping work, and
+   report overlap to your user instead of duplicating or overwriting it.
+3. Branch from current origin/main or use an assigned worktree; never commit to
+   another collaborator's branch. Record the starting commit,
    tool/model when visible, and time only when measured in a task record.
 4. Implement the smallest complete change. For external integrations, check
    current primary docs; use injectable adapters and offline fixtures.
@@ -16,7 +20,8 @@ description: Implement a scoped MarketMind feature or fix with observable accept
    checks as unrun. Do not weaken tests just to pass.
 6. Inspect the diff for secrets, unrelated edits, accidental generated files,
    and misleading claims. Run python scripts/check_repo.py from the repo root.
-7. Update STATUS.md and the task record. Capture human interventions, failures,
+7. Update STATUS.md (only your task's rows; rebase on the latest origin/main
+   first and keep others' concurrent edits) and the task record. Capture human interventions, failures,
    usage costs when available, and unresolved limitations.
 8. Publish a PR with verification evidence. Follow the standing user authorization
    in AGENTS.md to merge when the final change and relevant local/required CI

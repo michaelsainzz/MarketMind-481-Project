@@ -24,6 +24,14 @@ Gemini CLI supports the canonical .agents/skills workspace alias.
 If native discovery is unavailable, explicitly ask the tool to read the file.
 Do not claim that an untested tool installation successfully discovered a skill.
 
+## Multiple collaborators
+
+Each of the three collaborators runs their own agents on this repository. Every
+skill assumes other sessions may be changing the repository at the same time:
+fetch origin, check open PRs, branches and STATUS.md for overlap, stay on your
+own branch, and keep edits to shared docs small. See "Multiple collaborators and
+agents" in AGENTS.md.
+
 ## PM-led execution
 
 For coordinated planning or implementation, the PM reads

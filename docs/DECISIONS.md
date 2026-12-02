@@ -72,3 +72,14 @@ report that honestly and leave orchestrated merges review-pending. No provider
 diversity, product success, speedup or autonomous background service is implied.
 The bounded product research workflow and external-action/spending constraints
 remain unchanged. Operational details are in ORCHESTRATION.md.
+
+## December 1, 2026 — Multiple collaborators run their own agents
+
+Michael, Jeremy and Dustin each run their own coding agents against the same
+repository, often concurrently. Agent instructions and skills no longer assume
+a single project-wide PM session or that the requester is Michael. Each session
+treats its invoking collaborator as the requester, checks origin, open PRs,
+branches and STATUS.md for overlapping work before starting, works on its own
+branch, keeps edits to shared docs small and task-scoped, and leaves other
+collaborators' branches, PRs and tasks alone unless its user directs otherwise.
+"One accountable PM" applies per session or task. Details are in AGENTS.md.

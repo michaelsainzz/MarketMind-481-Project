@@ -27,6 +27,9 @@ status and canonical teams. Attach a market observation with its ticker,
 YES team, ask and observation time. Keep the forecast and its cutoff separate.
 Use [ORCHESTRATION.md](ORCHESTRATION.md) for parallel assignments and review.
 
+Agents: each collaborator runs their own agents; see "Multiple collaborators
+and agents" in AGENTS.md before starting a task ([WF-001](tasks/WF-001.md)).
+
 ## Previous work
 
 The November setup added the agent instructions, one accountable PM,
