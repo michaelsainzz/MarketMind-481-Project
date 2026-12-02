@@ -47,13 +47,17 @@ def _ask(value: Decimal | None) -> str:
 
 
 def _snapshot(args: argparse.Namespace) -> int:
-    logged_at = datetime.now(timezone.utc)
+    started_at = datetime.now(timezone.utc)
     if args.replay:
         matchups, mode, notes = [replay.load_replay(replay.DEFAULT_SNAPSHOT)], "replay", {}
     else:
         slate = live.load_live_slate()
         matchups, mode, notes = list(slate.matchups), "live", slate.errors
-    rows = [evaluation.observation_from_matchup(m, logged_at=logged_at, mode=mode) for m in matchups]
+    # Recorded after every read, so logged_at bounds all observation times.
+    logged_at = datetime.now(timezone.utc)
+    rows = [evaluation.observation_from_matchup(m, logged_at=logged_at, mode=mode,
+                                                collection_started_at=started_at)
+            for m in matchups]
     evaluation.append_observations(args.log, rows)
     print(f"Logged {len(rows)} {mode} observation(s) to {args.log} at {logged_at.isoformat()}")
     for row in rows:

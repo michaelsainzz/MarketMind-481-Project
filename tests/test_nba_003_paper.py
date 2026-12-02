@@ -47,6 +47,15 @@ class PaperTradingTest(unittest.TestCase):
         self.assertEqual(trades[0].ask_cents, Decimal("47"))
         self.assertLess(trades[0].observed_at, row.tipoff)
 
+    def test_later_market_only_row_keeps_the_earlier_paired_trade(self):
+        row = real_row(**forecast("0.35"))
+        market_only = replace(real_row(), market_observed_at=row.tipoff - timedelta(minutes=10),
+                              nba_observed_at=row.tipoff - timedelta(minutes=10),
+                              logged_at=row.tipoff - timedelta(minutes=9),
+                              away_ask_cents=Decimal("90"))
+        _, trades = paper.simulate([row, market_only], outcome(row, "IND"))
+        self.assertEqual(trades[0].ask_cents, Decimal("47"))
+
     def test_replay_rows_and_negative_edge_are_rejected_by_default(self):
         replayed = real_row(mode="replay", **forecast("0.35"))
         self.assertEqual(paper.simulate([replayed], {})[1], [])

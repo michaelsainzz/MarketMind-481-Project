@@ -1,7 +1,9 @@
 """Simulated paper-trading ledger over logged pregame observations (NBA-003).
 
 SIMULATION ONLY. This module places no orders and has no account access. A
-hypothetical trade buys one YES contract at the observed ask when the model's
+hypothetical trade uses each game's latest observation that holds both a
+valid pregame forecast and both pregame asks, and buys one YES contract at the
+observed ask when the model's
 probability for that team exceeds ask/100 by at least ``edge``. At most one
 trade per game (the larger edge). Trades settle at 100 cents if that team won
 the final NBA game and 0 otherwise. Fees, slippage and available ask size are
@@ -17,7 +19,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Iterable, Mapping, Sequence
 
-from .evaluation import Observation, Outcome, _cell, select_pregame
+from .evaluation import Observation, Outcome, _cell, _winner, select_samples
 
 
 DEFAULT_EDGE = Decimal("0.05")
@@ -93,22 +95,17 @@ def simulate(
 ) -> tuple[PaperSummary, list[PaperTrade]]:
     if edge < 0:
         raise ValueError("edge must be nonnegative")
-    chosen, _ = select_pregame(observations, include_replay=include_replay)
+    chosen = select_samples(observations, include_replay=include_replay).paired
     trades: list[PaperTrade] = []
     considered = 0
     for game_id in sorted(chosen, key=lambda g: (chosen[g].tipoff, g)):
         row = chosen[game_id]
-        if not row.has_forecast:
-            continue
         considered += 1
         pick = _candidate(row, edge)
         if pick is None:
             continue
         code, ticker, probability, ask, gap = pick
-        outcome = outcomes.get(game_id)
-        if outcome and {outcome.away_code, outcome.home_code} != {row.away_code, row.home_code}:
-            outcome = None
-        winner = outcome.winner_code if outcome else None
+        winner = _winner(outcomes, row)
         payout = None if winner is None else (HUNDRED if winner == code else Decimal(0))
         trades.append(PaperTrade(
             game_id, code, ticker, row.market_observed_at, row.model_version,

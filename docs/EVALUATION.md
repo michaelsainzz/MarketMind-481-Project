@@ -47,6 +47,22 @@ Implementation: `marketmind_dashboard/evaluation.py` (log, outcomes, metrics),
 equal asks are ties, excluded and counted. The market Brier score normalizes
 the two asks to sum to one.
 
+Pregame proof. Each log row carries `collection_started_at` (snapshot run
+start), `nba_observed_at` and `market_observed_at` (when each public response
+arrived) and `logged_at` (recorded after the reads). A live row qualifies only
+if the NBA status was scheduled, the required timestamps are present and
+ordered (start ≤ observations ≤ `logged_at`), and every one is strictly before
+tipoff. `logged_at < tipoff` proves the observation and any forecast existed
+before the game. Replay rows are recorded later, so only their observation
+timestamps are checked, and they stay out of prospective metrics by default.
+
+Sample selection. Each metric uses its own latest eligible row per game:
+market metrics the latest pregame market row, model metrics the latest pregame
+forecast row (with or without Kalshi coverage), and the head-to-head the latest
+row holding both. A later one-sided row never erases an earlier pair. Each game
+counts once per metric, and the summary reports each metric's sample size. The
+paper ledger trades only on the paired sample.
+
 ## Bootstrap verification boundary
 
 The repository check verifies instruction imports, workflow-copy consistency,

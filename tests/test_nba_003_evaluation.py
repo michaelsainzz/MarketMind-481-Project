@@ -98,11 +98,14 @@ class EvaluateTest(unittest.TestCase):
     def test_latest_pregame_row_wins_and_post_tipoff_rows_never_count(self):
         early = real_row(**forecast("0.40"))
         later = replace(early, market_observed_at=early.tipoff - timedelta(minutes=5),
+                        nba_observed_at=early.tipoff - timedelta(minutes=5),
+                        logged_at=early.tipoff - timedelta(minutes=4),
                         home_ask_cents=Decimal("60"), **forecast("0.70"))
         leaked = replace(later, market_observed_at=later.tipoff,
                          home_ask_cents=Decimal("99"), away_ask_cents=Decimal("2"))
-        chosen, _ = evaluation.select_pregame([early, leaked, later])
-        self.assertEqual(chosen[early.game_id], later)
+        samples = evaluation.select_samples([early, leaked, later])
+        self.assertEqual(samples.market[early.game_id], later)
+        self.assertEqual(samples.paired[early.game_id], later)
 
     def test_unmatched_or_one_sided_rows_are_not_evaluated(self):
         rows = [
@@ -112,6 +115,46 @@ class EvaluateTest(unittest.TestCase):
         summary, results = evaluation.evaluate(rows, outcome(rows[0], "CLE"))
         self.assertEqual(summary.games_with_pregame_market, 0)
         self.assertEqual(results, [])
+
+    def test_forecast_without_kalshi_coverage_still_counts_for_the_model(self):
+        # Issue #6, first example: a valid pregame forecast and no Kalshi market.
+        row = real_row(match_state=MatchState.NO_MARKET.value, event_ticker=None,
+                       away_ticker=None, home_ticker=None, away_ask_cents=None,
+                       home_ask_cents=None, market_observed_at=None, market_source_url=None,
+                       **forecast("0.70"))
+        summary, results = evaluation.evaluate([row], outcome(row, "CLE"))
+        self.assertEqual((summary.model_games, summary.model_correct), (1, 1))
+        self.assertEqual(summary.model_brier_games, 1)
+        self.assertEqual((summary.market_games, summary.head_to_head_games), (0, 0))
+        self.assertEqual(summary.games_with_pregame_forecast, 1)
+        self.assertIsNone(results[0].market_observed_at)
+        self.assertEqual(results[0].model_favorite, "CLE")
+
+    def test_later_market_only_row_does_not_erase_an_earlier_pair(self):
+        # Issue #6, second example.
+        paired = real_row(**forecast("0.30"))  # model IND, market CLE
+        later_market = replace(real_row(), market_observed_at=paired.tipoff - timedelta(minutes=10),
+                               nba_observed_at=paired.tipoff - timedelta(minutes=10),
+                               logged_at=paired.tipoff - timedelta(minutes=9),
+                               away_ask_cents=Decimal("60"), home_ask_cents=Decimal("42"))
+        summary, results = evaluation.evaluate([paired, later_market], outcome(paired, "IND"))
+        self.assertEqual(summary.head_to_head_games, 1)
+        self.assertEqual((summary.head_to_head_model_correct, summary.head_to_head_market_correct), (1, 0))
+        # Market metric uses the later market row (IND favored at 60 vs 42).
+        self.assertEqual((summary.market_games, summary.market_correct), (1, 1))
+        self.assertEqual((summary.model_games, summary.model_brier_games), (1, 1))
+        (result,) = results
+        self.assertEqual(result.market_observed_at, later_market.market_observed_at)
+        self.assertEqual(result.paired_observed_at, paired.market_observed_at)
+
+    def test_each_game_counts_once_per_metric(self):
+        first = real_row(**forecast("0.60"))
+        second = replace(first, logged_at=first.logged_at + timedelta(minutes=1), **forecast("0.80"))
+        summary, results = evaluation.evaluate([first, second], outcome(first, "CLE"))
+        self.assertEqual(len(results), 1)
+        self.assertEqual((summary.model_games, summary.model_brier_games), (1, 1))
+        self.assertEqual(summary.model_brier, Decimal("0.04"))  # latest forecast, 0.80
+        self.assertEqual((summary.market_games, summary.head_to_head_games), (1, 1))
 
     def test_market_and_model_scored_on_the_same_resolved_game(self):
         row = real_row(**forecast("0.30"))  # model favors IND; market (55 vs 47) favors CLE
@@ -151,6 +194,73 @@ class EvaluateTest(unittest.TestCase):
         self.assertEqual(summary.model_games, 0)
         self.assertIsNone(results[0].home_win_probability)
         self.assertEqual(summary.market_games, 1)
+
+
+class PregameEvidenceTest(unittest.TestCase):
+    """Issue #7: saved rows must prove they were observed and recorded before tipoff."""
+
+    def round_trip(self, *rows: Observation) -> list[Observation]:
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "observations.csv"
+            evaluation.append_observations(path, rows)
+            return evaluation.read_observations(path)
+
+    def counted(self, row: Observation, **kwargs) -> tuple[int, int]:
+        (loaded,) = self.round_trip(row)
+        summary, _ = evaluation.evaluate([loaded], outcome(loaded, "CLE"), **kwargs)
+        return summary.market_games, summary.model_games
+
+    def test_valid_pregame_evidence_counts_after_a_csv_round_trip(self):
+        row = real_row(collection_started_at=LOGGED - timedelta(minutes=6), **forecast("0.6"))
+        self.assertIsNone(row.pregame_issue)
+        self.assertEqual(self.counted(row), (1, 1))
+
+    def test_nba_observation_at_or_after_tipoff_never_counts(self):
+        base = real_row(**forecast("0.6"))
+        at_tipoff = replace(base, nba_observed_at=base.tipoff)
+        # The reported case: Kalshi before tipoff, NBA 1s after, logged 30 minutes after.
+        reported = replace(base, nba_observed_at=base.tipoff + timedelta(seconds=1),
+                           logged_at=base.tipoff + timedelta(minutes=30))
+        for row in (at_tipoff, reported):
+            self.assertEqual(self.counted(row), (0, 0))
+            self.assertIsNotNone(row.pregame_issue)
+
+    def test_late_record_does_not_count_but_replay_keeps_its_own_mode(self):
+        late = real_row(logged_at=real_row().tipoff + timedelta(minutes=1), **forecast("0.6"))
+        self.assertEqual(late.pregame_issue, "recorded at or after tipoff")
+        self.assertEqual(self.counted(late), (0, 0))
+        replayed = replace(late, mode="replay")
+        self.assertEqual(self.counted(replayed), (0, 0))  # excluded by default
+        self.assertEqual(self.counted(replayed, include_replay=True), (1, 1))
+
+    def test_inconsistent_or_missing_evidence_is_rejected(self):
+        base = real_row(**forecast("0.6"))
+        # Expected (market games, model games) for each bad row.
+        cases = {
+            "in progress": (replace(base, game_status=2), (0, 0)),
+            "missing NBA time": (replace(base, nba_observed_at=None), (0, 0)),
+            "observed before collection": (replace(
+                base, collection_started_at=base.nba_observed_at + timedelta(seconds=1)), (0, 0)),
+            # Only the inconsistent side drops out.
+            "Kalshi after record": (replace(
+                base, market_observed_at=base.logged_at + timedelta(seconds=1)), (0, 1)),
+            "forecast after record": (replace(
+                base, forecast_cutoff=base.logged_at + timedelta(seconds=1)), (1, 0)),
+        }
+        for name, (row, expected) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.counted(row), expected)
+
+    def test_legacy_log_without_collection_start_still_reads(self):
+        row = real_row()
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "legacy.csv"
+            cells = [evaluation._cell(getattr(row, name)) for name in evaluation.LEGACY_COLUMNS]
+            path.write_text(",".join(evaluation.LEGACY_COLUMNS) + "\n" + ",".join(cells) + "\n",
+                            encoding="utf-8")
+            (loaded,) = evaluation.read_observations(path)
+        self.assertIsNone(loaded.collection_started_at)
+        self.assertTrue(loaded.is_pregame_market)
 
 
 if __name__ == "__main__":

@@ -74,6 +74,28 @@ class CliTest(unittest.TestCase):
             self.assertIn("no orders placed", out)
             self.assertIn("Trades: 0", out)  # no forecast yet: nothing to trade
 
+    def test_snapshot_records_after_the_reads_and_keeps_collection_start(self):
+        from datetime import datetime, timezone
+        from unittest.mock import patch
+
+        from marketmind_dashboard import live
+        from tests.test_nba_003_live import fetch_with, scoreboard_payload
+
+        read_at: list[datetime] = []
+        real_load = live.load_live_slate
+
+        def slow_slate():
+            read_at.append(datetime.now(timezone.utc))
+            return real_load(fetch=fetch_with(scoreboard_payload()))
+
+        with TemporaryDirectory() as directory, patch.object(live, "load_live_slate", slow_slate):
+            log = Path(directory) / "observations.csv"
+            code, _, _ = run("snapshot", "--log", str(log))
+            (row,) = evaluation.read_observations(log)
+        self.assertEqual(code, 0)
+        self.assertLessEqual(row.collection_started_at, read_at[0])
+        self.assertGreaterEqual(row.logged_at, read_at[0])
+
     def test_non_final_schedule_leaves_games_unresolved(self):
         with TemporaryDirectory() as directory:
             log = Path(directory) / "observations.csv"
