@@ -7,16 +7,20 @@ Python 3.11 environment. Today's accessible logs contain no eligible pregame
 Elo forecast. A live pregame window and prospective forecast sample remain
 evidence gaps for measuring predictive performance.
 
-## Active planning — Phase 1
+## Phase 1 build queue
 
-The [Phase 1 plan](product/PHASE-1.md) specifies a historical data audit, a
-first supervised NBA-only comparison and a separate experimental forecast
-alongside **Elo Win Forecast**. MM-901 is the first actionable work. MM-902
-depends on its data and feature contract, and MM-908 integration depends on
-the reviewed model experiment. The merged course-release scope remains
-Phase 0.
+The [Phase 1 plan](product/PHASE-1.md) defines the scope and acceptance
+criteria. The December 8 course release remains Phase 0.
 
-## Phase 0 build queue
+| Task | Outcome | Dependencies | State |
+| --- | --- | --- | --- |
+| MM-901 | Audit historical NBA sources and coverage. Produce a versioned pregame feature sample with cutoffs | NBA-002 data contract; NBA-006 baseline | Ready for audit |
+| MM-902 | Train and evaluate the first statistical win forecast on the same games and cutoffs as Elo | MM-901 data and feature contract; NBA-006 baseline | Blocked on audited inputs |
+| MM-908 | Keep **Elo Win Forecast** visible. Add a separate experimental forecast and paired export with model provenance | NBA-004 dashboard; NBA-006 baseline; MM-902 reviewed model for integration | Design can begin. Integration depends on model review |
+
+<a name="phase-0-build-queue"></a>
+
+## Phase 0 build queue (Complete)
 
 | Task | Outcome | Dependencies | Verified state |
 | --- | --- | --- | --- |
