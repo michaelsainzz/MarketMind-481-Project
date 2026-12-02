@@ -1,13 +1,15 @@
 """Adapt the saved NBA-001 observation to the shared matchup pipeline."""
 
+from dataclasses import replace
 from datetime import datetime
 import json
 from pathlib import Path
 
+from . import elo
 from .kalshi import parse_event
 from .matching import match_game
-from .models import Matchup
-from .nba import parse_scoreboard
+from .models import DataError, Matchup
+from .nba import load_saved_schedule, parse_scoreboard
 
 
 DEFAULT_SNAPSHOT = (
@@ -15,12 +17,14 @@ DEFAULT_SNAPSHOT = (
     / "docs/examples/nba-kalshi-pregame-2026-12-01.json"
 )
 
+DEFAULT_HISTORY = DEFAULT_SNAPSHOT.with_name("nba-elo-backtest-2026-12-01.json")
+
 
 class ReplayError(ValueError):
     """The saved matchup cannot be replayed."""
 
 
-def load_replay(path: Path) -> Matchup:
+def load_replay(path: Path, *, history_path: Path | None = None) -> Matchup:
     try:
         snapshot = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
@@ -52,4 +56,11 @@ def load_replay(path: Path) -> Matchup:
         # The NBA game can still be replayed without a usable market observation.
         pass
 
-    return match_game(game, event)
+    if history_path is None:
+        return match_game(game, event)
+    try:
+        schedule = load_saved_schedule(history_path)
+        forecast = elo.predict(game, schedule, cutoff=parsed.source.observed_at, backtest=True)
+    except DataError as exc:
+        return replace(match_game(game, event), forecast_issue=str(exc))
+    return match_game(game, event, forecast=forecast)

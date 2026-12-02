@@ -12,11 +12,12 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Callable
 
+from . import elo
 from .fetching import Fetcher, fetch_json
 from .kalshi import event_ticker_for_game, fetch_event_for_game
 from .matching import match_game
 from .models import DataError, Forecast, Game, MarketEvent, Matchup
-from .nba import Scoreboard, fetch_scoreboard
+from .nba import Schedule, Scoreboard, fetch_scoreboard
 
 
 Forecaster = Callable[[Game], "Forecast | None"]
@@ -42,7 +43,8 @@ class LiveSlate:
 
 
 def _forecast_for(game: Game, forecaster: Forecaster | None) -> tuple[Forecast | None, str | None]:
-    if forecaster is None:
+    if (forecaster is None or not game.is_scheduled
+            or (game.source is not None and not game.is_pregame(game.source.observed_at))):
         return None, None
     try:
         return forecaster(game), None
@@ -88,10 +90,33 @@ def load_live_slate(
     fetch: Fetcher = fetch_json,
     forecaster: Forecaster | None = None,
     timeout: float = 20.0,
+    schedule_loader: Callable[[], Schedule] | None = None,
 ) -> LiveSlate:
-    """Read today's NBA scoreboard and its Kalshi events.
+    """Read today's NBA scoreboard, Kalshi events, and optional Elo history.
 
     Raises :class:`DataError` when the NBA scoreboard itself cannot be read.
     """
     scoreboard = fetch_scoreboard(timeout=timeout, fetch=fetch)
+    if (forecaster is None and schedule_loader is not None
+            and any(game.is_pregame(scoreboard.source.observed_at) for game in scoreboard.games)):
+        forecaster = _elo_for_slate(scoreboard, schedule_loader)
     return build_slate(scoreboard, fetch=fetch, forecaster=forecaster, timeout=timeout)
+
+
+def _elo_for_slate(scoreboard: Scoreboard, schedule_loader: Callable[[], Schedule]) -> Forecaster:
+    try:
+        schedule = schedule_loader()
+    except DataError as error:
+        reason = f"NBA final-score history could not be loaded: {error}"
+
+        def unavailable(_game: Game) -> Forecast:
+            raise DataError(reason)
+
+        return unavailable
+
+    cutoff = max(scoreboard.source.observed_at, schedule.source.observed_at)
+
+    def predict(game: Game) -> Forecast:
+        return elo.predict(game, schedule, cutoff=cutoff)
+
+    return predict

@@ -73,7 +73,7 @@ class CliTest(unittest.TestCase):
                                "--include-replay")
             self.assertEqual(code, 0)
             self.assertIn("no orders placed", out)
-            self.assertIn("Trades: 0", out)  # no forecast yet: nothing to trade
+            self.assertIn("Trades: 1 (settled 1, open 0)", out)
 
     def test_snapshot_records_after_the_reads_and_keeps_collection_start(self):
         from datetime import datetime, timezone
@@ -85,7 +85,7 @@ class CliTest(unittest.TestCase):
         read_at: list[datetime] = []
         real_load = live.load_live_slate
 
-        def slow_slate():
+        def slow_slate(**_kwargs):
             read_at.append(datetime.now(timezone.utc))
             return real_load(fetch=fetch_with(scoreboard_payload()))
 

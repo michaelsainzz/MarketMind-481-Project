@@ -57,10 +57,16 @@ Raw API dictionaries must not cross adapter boundaries.
 - `event_ticker: str`, `series_ticker: str`, `title: str`, `sub_title: str`, `source: Source`
 - `quotes: Mapping[str, Quote]` — keyed by market ticker.
 
-### `Forecast` (for NBA-006 Elo; NBA-003 logs and evaluates it)
+### `Forecast` (NBA-006 Elo; NBA-003 logs and evaluates it)
 - `game_id: str`, `cutoff: datetime` (timezone-aware), `home_win_probability: Decimal`, `away_win_probability: Decimal`, `model_version: str`, `source: Source | None`
 - Probabilities are in `[0, 1]` and must sum to `1`.
 - Kept separate from market quotes; excluded if `game_id` mismatches or `cutoff >= game.tipoff`.
+
+The Elo source is the NBA season schedule snapshot used for ratings. Live
+forecast cutoffs are at or after its observation time. Saved historical
+reconstructions can cite a later capture and are logged in replay mode.
+Both the observation and evaluated-game CSVs export the history source URL
+and observation time alongside the forecast.
 
 ### `Matchup` (for NBA-004)
 - `game: Game`, `state: MatchState`, `detail: str`, `event: MarketEvent | None`, `quotes: Mapping[str, Quote]`, `forecast: Forecast | None`

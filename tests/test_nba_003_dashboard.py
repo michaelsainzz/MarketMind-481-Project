@@ -29,7 +29,7 @@ TIPOFF = datetime(2026, 12, 2, 0, 0, tzinfo=timezone.utc)  # Dec 1 IND at CLE
 PREGAME = TIPOFF - timedelta(seconds=15)
 
 
-def fake_slate():
+def fake_slate(**_kwargs):
     return REAL_LOAD(fetch=fetch_with(scoreboard_payload(SYNTHETIC_GAME)))
 
 
@@ -56,7 +56,7 @@ def underway_slate(*, away=0, home=12, seen=TIPOFF + timedelta(seconds=10), quot
     return REAL_LOAD(fetch=fetch, forecaster=forecaster)
 
 
-def failing_slate():
+def failing_slate(**_kwargs):
     raise DataError("Could not fetch scoreboard: HTTP 403")
 
 
@@ -78,7 +78,7 @@ class LiveDashboardTest(unittest.TestCase):
         # Issue #5: same cached slate rendered before, at and after tipoff.
         calls = []
 
-        def counted():
+        def counted(**_kwargs):
             calls.append(1)
             return forecast_slate()
 
@@ -104,7 +104,7 @@ class LiveDashboardTest(unittest.TestCase):
     def test_replay_keeps_its_historical_data_after_tipoff(self):
         with patch.object(live, "utc_now", lambda: TIPOFF + timedelta(days=1)):
             app = AppTest.from_file(str(APP), default_timeout=10).run()
-        self.assertEqual({m.label: m.value for m in app.metric},
+        self.assertEqual({m.label: m.value for m in app.metric if not m.label.endswith(" · model")},
                          {"Indiana Pacers": "47¢", "Cleveland Cavaliers": "55¢"})
 
     def test_live_mode_shows_gated_asks_and_unavailable_markets(self):
@@ -117,7 +117,7 @@ class LiveDashboardTest(unittest.TestCase):
                              ["Indiana Pacers at Cleveland Cavaliers", "Phoenix Suns at Denver Nuggets"])
             self.assertEqual({m.label: m.value for m in app.metric},
                              {"Indiana Pacers": "47¢", "Cleveland Cavaliers": "55¢"})
-            self.assertIn("Elo model (NBA-006) is not connected", app.info[0].value)
+            self.assertIn("No eligible NBA final-score forecast", app.info[0].value)
 
             app.selectbox[0].set_value("Phoenix Suns at Denver Nuggets").run()
             self.assertFalse(app.exception)
@@ -154,7 +154,7 @@ class LiveDashboardTest(unittest.TestCase):
     def test_nba_status_hides_forecast_and_stale_asks_before_scheduled_tipoff(self):
         seen = PREGAME - timedelta(seconds=1)
         stale = underway_slate(seen=seen, quote_time=seen - timedelta(seconds=2))
-        app = self.open_live(lambda: stale)
+        app = self.open_live(lambda **_kwargs: stale)
         self.assertFalse(app.exception)
         self.assertTrue(any("pregame forecast is no longer shown" in item.value for item in app.info))
         self.assertEqual({m.label: m.value for m in app.metric}, {
@@ -165,7 +165,7 @@ class LiveDashboardTest(unittest.TestCase):
 
     def test_reports_early_live_ask_using_nba_status_without_claiming_after_tipoff(self):
         early = underway_slate(seen=PREGAME - timedelta(seconds=2))
-        app = self.open_live(lambda: early)
+        app = self.open_live(lambda **_kwargs: early)
         captions = [item.value for item in app.caption]
         self.assertIn("Asks observed after the NBA reported the game had started.", captions)
         self.assertFalse(any("at or after scheduled tipoff" in item for item in captions))

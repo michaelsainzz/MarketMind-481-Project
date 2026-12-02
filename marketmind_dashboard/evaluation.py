@@ -71,6 +71,8 @@ class Observation:
     away_win_probability: Decimal | None = None
     home_win_probability: Decimal | None = None
     collection_started_at: datetime | None = None
+    forecast_source_url: str | None = None
+    forecast_source_observed_at: datetime | None = None
 
     def __post_init__(self) -> None:
         if self.mode not in MODES:
@@ -78,7 +80,8 @@ class Observation:
         if self.logged_at is None or self.tipoff is None:
             raise DataError("logged_at and tipoff are required")
         for stamp in (self.logged_at, self.tipoff, self.market_observed_at,
-                      self.nba_observed_at, self.forecast_cutoff, self.collection_started_at):
+                      self.nba_observed_at, self.forecast_cutoff, self.collection_started_at,
+                      self.forecast_source_observed_at):
             if stamp is not None and (stamp.tzinfo is None or stamp.utcoffset() is None):
                 raise DataError("observation timestamps need a timezone")
 
@@ -118,8 +121,12 @@ class Observation:
         if (self.home_win_probability is None or self.away_win_probability is None
                 or self.forecast_cutoff is None or self.forecast_cutoff >= self.tipoff):
             return False
-        if self.mode == "live" and self.forecast_cutoff > self.logged_at:
-            return False
+        if self.mode == "live":
+            if self.forecast_cutoff > self.logged_at:
+                return False
+            if (self.forecast_source_observed_at is not None
+                    and self.forecast_source_observed_at > self.forecast_cutoff):
+                return False
         return self.pregame_issue is None
 
     @property
@@ -152,6 +159,9 @@ def observation_from_matchup(
     home_quote = matchup.quote_for(game.home)
     event = matchup.event if matchup.state is MatchState.MATCHED else None
     forecast = matchup.forecast
+    if mode == "live" and not game.is_pregame(logged_at):
+        forecast = None
+    history_source = forecast.source if forecast else None
     return Observation(
         logged_at=logged_at,
         mode=mode,
@@ -177,16 +187,20 @@ def observation_from_matchup(
         away_win_probability=forecast.away_win_probability if forecast else None,
         home_win_probability=forecast.home_win_probability if forecast else None,
         collection_started_at=collection_started_at,
+        forecast_source_url=history_source.url if history_source else None,
+        forecast_source_observed_at=history_source.observed_at if history_source else None,
     )
 
 
 # --- CSV -----------------------------------------------------------------
 
 COLUMNS = tuple(f.name for f in fields(Observation))
-# Logs written before collection_started_at existed are still readable (as None).
-LEGACY_COLUMNS = COLUMNS[:-1]
+# Both older formats remain readable. Newly appended columns are blank for old rows.
+COLLECTION_COLUMNS = COLUMNS[:-2]
+LEGACY_COLUMNS = COLLECTION_COLUMNS[:-1]
+_SUPPORTED_HEADERS = (LEGACY_COLUMNS, COLLECTION_COLUMNS, COLUMNS)
 _DATETIMES = {"logged_at", "tipoff", "market_observed_at", "nba_observed_at", "forecast_cutoff",
-              "collection_started_at"}
+              "collection_started_at", "forecast_source_observed_at"}
 _DECIMALS = {"away_ask_cents", "home_ask_cents", "away_win_probability", "home_win_probability"}
 
 
@@ -231,16 +245,17 @@ def _upgrade_and_append(path: Path, observations: Iterable[Observation]) -> None
         ):
             temporary_path = Path(upgraded.name)
             reader = csv.reader(original)
-            if tuple(next(reader, [])) != LEGACY_COLUMNS:
+            previous_header = tuple(next(reader, []))
+            if previous_header not in (LEGACY_COLUMNS, COLLECTION_COLUMNS):
                 raise DataError(f"{path} changed while opening it for migration")
             writer = csv.writer(upgraded)
             writer.writerow(COLUMNS)
             for values in reader:
                 if not values:
                     continue
-                if len(values) != len(LEGACY_COLUMNS):
+                if len(values) != len(previous_header):
                     raise DataError(f"{path}:{reader.line_num} has a malformed legacy row")
-                writer.writerow([*values, ""])
+                writer.writerow(values + [""] * (len(COLUMNS) - len(previous_header)))
             _append_rows(writer, observations)
         temporary_path.replace(path)
     finally:
@@ -274,7 +289,7 @@ def append_observations(path: Path, observations: Iterable[Observation]) -> int:
         if not new_file:
             with path.open(newline="", encoding="utf-8") as handle:
                 header = tuple(next(csv.reader(handle), []))
-            if header == LEGACY_COLUMNS:
+            if header in (LEGACY_COLUMNS, COLLECTION_COLUMNS):
                 _upgrade_and_append(path, rows)
                 return len(rows)
             if header != COLUMNS:
@@ -291,7 +306,7 @@ def read_observations(path: Path) -> list[Observation]:
     with path.open(newline="", encoding="utf-8") as handle:
         reader = csv.DictReader(handle)
         header = tuple(reader.fieldnames or ())
-        if header not in (COLUMNS, LEGACY_COLUMNS):
+        if header not in _SUPPORTED_HEADERS:
             raise DataError(f"{path} is not a MarketMind observation log")
         observations = []
         for row in reader:
@@ -419,6 +434,9 @@ class GameResult:
     model_favorite: str | None
     paired_observed_at: datetime | None
     winner_code: str | None
+    away_win_probability: Decimal | None
+    forecast_source_url: str | None
+    forecast_source_observed_at: datetime | None
 
 
 @dataclass(frozen=True)
@@ -514,6 +532,9 @@ def evaluate(
             model_favorite(frow) if frow else None,
             prow.market_observed_at if prow else None,
             winner,
+            frow.away_win_probability if frow else None,
+            frow.forecast_source_url if frow else None,
+            frow.forecast_source_observed_at if frow else None,
         ))
         if winner is None:
             continue

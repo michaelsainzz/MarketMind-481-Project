@@ -34,6 +34,18 @@ prospective collection window remain open for their dependent tasks. Suggested
 owners are pending team agreement. This planning change authorizes no feature
 implementation, paid requests, or order execution.
 
+## December 1, 2026 — Version the Phase 0 Elo baseline
+
+Use same-season NBA regular-season finals, a 1500 starting rating, a
+fixed update factor of 20 and a 65-point home adjustment when the feed
+does not mark a neutral venue. Use win/loss updates without margin, reset
+each season, and keep Kalshi prices outside the model. Live forecasts
+require a history snapshot observed by their cutoff. For the December 1
+replay, keep the actual capture time of the later NBA schedule and label the
+reconstruction a backtest. Require an earlier NBA date and a tipoff at
+least 24 hours before the historical cutoff for each replay result.
+See [NBA-006](tasks/NBA-006.md).
+
 ## Bootstrap: shared instructions and repository workflows
 
 Keep shared rules in AGENTS.md. Use CLAUDE.md and GEMINI.md imports.

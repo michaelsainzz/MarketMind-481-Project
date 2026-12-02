@@ -10,12 +10,11 @@ forecasts with market prices, and explain uncertainty and risk across a slate.
 Users could then compare hypothetical allocations, including holding cash, in
 a paper-only portfolio. Other prediction-market domains are a future ambition.
 
-**December 8 course release (Phase 0).** Complete a chronological NBA-only Elo
-baseline and verify it through the Streamlit dashboard and timestamped
-evaluation export. The dashboard on main already replays a saved matchup and
-shows live NBA scores and available Kalshi asks. The CLI logs pregame
-observations and evaluates them against NBA finals. Elo is still pending, so
-the checked-in replay and current live view can show quotes without a forecast.
+**December 8 course release (Phase 0).** The dashboard and snapshot CLI
+use a chronological NBA-only Elo baseline for pregame winner forecasts.
+Live NBA scores and available Kalshi asks remain separate from model
+probabilities. The combined release rehearsal and prospective sample are
+tracked in [NBA-005](docs/tasks/NBA-005.md).
 
 - [Course scope and post-MVP roadmap](docs/PROJECT.md)
 - [Current handoff and active tasks](docs/STATUS.md)
@@ -40,13 +39,16 @@ python -m streamlit run app.py --browser.gatherUsageStats false
 ```
 
 The app reads the checked-in Dec 1 Pacers–Cavaliers snapshot and runs without
-API keys or a network connection after installation. The saved observation
-has market prices but does not contain an Elo forecast. The source links are
-optional and open the public data sources separately.
+API keys or a network connection after installation. The historical Kalshi
+asks were observed before tipoff. The Elo forecast is a labeled backtest
+reconstructed from a later NBA schedule capture. The
+[model and data rules](docs/tasks/NBA-006.md) describe the cutoff and
+eligible finals.
 
 Choose **Live today** at the top of the page to read today's NBA scoreboard
-and the matching Kalshi `KXNBAGAME` events (public, read-only, no keys). The
-view refreshes about every 15 seconds while it is open and shows the NBA game
+and the matching Kalshi `KXNBAGAME` events (public, read-only, no keys).
+When a game is scheduled and before tipoff, the app reads NBA season results
+to compute Elo. The view refreshes about every 15 seconds while it is open and shows the NBA game
 status, available scores and their observation time. In-game Kalshi asks
 appear separately from the pregame comparison, with their own observation
 time. **Refresh live data** requests an immediate update.
@@ -62,8 +64,9 @@ python -m marketmind_dashboard.cli evaluate --out output/results.csv
 ```
 
 Observations go to `data/observations.csv`. Run `snapshot` before tipoffs.
-When appending to a legacy log, the command preserves existing rows and adds a
-blank collection-start field for those rows. Each metric uses its latest
+Forecast rows include both probabilities, model version, cutoff and the
+history source and observation time. Older logs remain readable and gain
+blank values for newly added fields on append. Each metric uses its latest
 eligible pregame observation per game and scores it after the NBA result is
 final.
 
