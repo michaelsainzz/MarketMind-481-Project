@@ -1,0 +1,157 @@
+"""NBA-003 observation log, outcome resolution and evaluation.
+
+The base row comes from the real Dec 1 IND at CLE replay. Every final score,
+forecast and extra game below is SYNTHETIC test data, not a recorded result.
+"""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+from marketmind_dashboard import evaluation, replay
+from marketmind_dashboard.evaluation import Observation, Outcome
+from marketmind_dashboard.models import DataError, Game, MatchState, Team
+
+
+LOGGED = datetime(2026, 12, 1, 23, 0, tzinfo=timezone.utc)
+
+
+def real_row(**changes) -> Observation:
+    row = evaluation.observation_from_matchup(
+        replay.load_replay(replay.DEFAULT_SNAPSHOT), logged_at=LOGGED, mode="live"
+    )
+    return replace(row, **changes)
+
+
+def forecast(home: str, cutoff_offset_hours: int = -2) -> dict:
+    base = real_row()
+    return {
+        "model_version": "synthetic",
+        "forecast_cutoff": base.tipoff + timedelta(hours=cutoff_offset_hours),
+        "home_win_probability": Decimal(home),
+        "away_win_probability": Decimal(1) - Decimal(home),
+    }
+
+
+def outcome(row: Observation, winner: str) -> dict[str, Outcome]:
+    home_score, away_score = (110, 100) if winner == row.home_code else (100, 110)
+    return {row.game_id: Outcome(row.game_id, row.away_code, row.home_code, winner, away_score, home_score)}
+
+
+class ObservationLogTest(unittest.TestCase):
+    def test_real_matchup_row_keeps_provenance_and_blank_forecast(self):
+        row = real_row()
+        self.assertEqual((row.away_code, row.home_code), ("IND", "CLE"))
+        self.assertEqual((row.away_ask_cents, row.home_ask_cents), (Decimal("47"), Decimal("55")))
+        self.assertEqual(row.home_ticker, "KXNBAGAME-26DEC01INDCLE-CLE")
+        self.assertEqual(row.match_state, "matched")
+        self.assertTrue(row.market_source_url.startswith("https://external-api.kalshi.com/"))
+        self.assertLess(row.market_observed_at, row.tipoff)
+        self.assertIsNone(row.home_win_probability)
+        self.assertFalse(row.has_forecast)
+        self.assertTrue(row.is_pregame_market)
+
+    def test_csv_round_trip_appends_with_one_header_and_blanks_for_missing(self):
+        rows = [real_row(), real_row(mode="replay", **forecast("0.6"))]
+        missing = replace(real_row(), away_ask_cents=None, away_ticker=None)
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "log" / "observations.csv"
+            evaluation.append_observations(path, rows)
+            evaluation.append_observations(path, [missing])
+            text = path.read_text(encoding="utf-8")
+            self.assertEqual(text.count("logged_at,mode,game_id"), 1)
+            self.assertEqual(evaluation.read_observations(path), [*rows, missing])
+            self.assertIsNone(evaluation.read_observations(path)[2].away_ask_cents)
+
+    def test_foreign_csv_is_rejected(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "other.csv"
+            path.write_text("a,b\n1,2\n", encoding="utf-8")
+            with self.assertRaises(DataError):
+                evaluation.append_observations(path, [real_row()])
+            with self.assertRaises(DataError):
+                evaluation.read_observations(path)
+
+
+class OutcomeTest(unittest.TestCase):
+    def _game(self, status: int, home: int | None, away: int | None) -> Game:
+        return Game("G1", date(2026, 12, 1), datetime(2026, 12, 2, tzinfo=timezone.utc), status,
+                    "x", Team("CLE", "Cleveland", "Cavaliers"), Team("IND", "Indiana", "Pacers"),
+                    home, away)
+
+    def test_only_final_games_with_scores_resolve(self):
+        results = evaluation.outcomes_from_games([
+            self._game(3, 101, 99),
+            replace(self._game(2, None, None), game_id="G2"),
+            replace(self._game(1, None, None), game_id="G3"),
+        ])
+        self.assertEqual(list(results), ["G1"])
+        self.assertEqual(results["G1"].winner_code, "CLE")
+
+
+class EvaluateTest(unittest.TestCase):
+    def test_latest_pregame_row_wins_and_post_tipoff_rows_never_count(self):
+        early = real_row(**forecast("0.40"))
+        later = replace(early, market_observed_at=early.tipoff - timedelta(minutes=5),
+                        home_ask_cents=Decimal("60"), **forecast("0.70"))
+        leaked = replace(later, market_observed_at=later.tipoff,
+                         home_ask_cents=Decimal("99"), away_ask_cents=Decimal("2"))
+        chosen, _ = evaluation.select_pregame([early, leaked, later])
+        self.assertEqual(chosen[early.game_id], later)
+
+    def test_unmatched_or_one_sided_rows_are_not_evaluated(self):
+        rows = [
+            real_row(match_state=MatchState.NO_MARKET.value),
+            real_row(away_ask_cents=None),
+        ]
+        summary, results = evaluation.evaluate(rows, outcome(rows[0], "CLE"))
+        self.assertEqual(summary.games_with_pregame_market, 0)
+        self.assertEqual(results, [])
+
+    def test_market_and_model_scored_on_the_same_resolved_game(self):
+        row = real_row(**forecast("0.30"))  # model favors IND; market (55 vs 47) favors CLE
+        summary, results = evaluation.evaluate([row], outcome(row, "CLE"))
+        self.assertEqual((summary.market_games, summary.market_correct), (1, 1))
+        self.assertEqual((summary.model_games, summary.model_correct), (1, 0))
+        self.assertEqual(summary.head_to_head_games, 1)
+        self.assertEqual((summary.head_to_head_model_correct, summary.head_to_head_market_correct), (0, 1))
+        self.assertEqual(summary.model_brier, Decimal("0.49"))
+        market_home = Decimal(55) / Decimal(102)
+        self.assertEqual(summary.market_brier, (market_home - 1) ** 2)
+        self.assertEqual(results[0].winner_code, "CLE")
+
+    def test_ties_unresolved_replay_and_mismatched_outcomes(self):
+        tie = real_row(away_ask_cents=Decimal("50"), home_ask_cents=Decimal("50"), **forecast("0.5"))
+        summary, _ = evaluation.evaluate([tie], outcome(tie, "IND"))
+        self.assertEqual((summary.market_ties, summary.market_games), (1, 0))
+        self.assertEqual((summary.model_ties, summary.model_games), (1, 0))
+
+        unresolved, _ = evaluation.evaluate([real_row()], {})
+        self.assertEqual((unresolved.games_resolved, unresolved.games_unresolved), (0, 1))
+
+        replay_only, _ = evaluation.evaluate([real_row(mode="replay")], outcome(real_row(), "CLE"))
+        self.assertEqual((replay_only.replay_rows_skipped, replay_only.games_with_pregame_market), (1, 0))
+        included, _ = evaluation.evaluate([real_row(mode="replay")], outcome(real_row(), "CLE"),
+                                          include_replay=True)
+        self.assertEqual(included.games_resolved, 1)
+
+        row = real_row()
+        wrong_teams = {row.game_id: Outcome(row.game_id, "BOS", "NYK", "BOS", 100, 90)}
+        mismatched, _ = evaluation.evaluate([row], wrong_teams)
+        self.assertEqual(mismatched.games_resolved, 0)
+
+    def test_forecast_cut_off_at_or_after_tipoff_is_ignored(self):
+        row = real_row(**forecast("0.9", cutoff_offset_hours=0))
+        summary, results = evaluation.evaluate([row], outcome(row, "CLE"))
+        self.assertEqual(summary.model_games, 0)
+        self.assertIsNone(results[0].home_win_probability)
+        self.assertEqual(summary.market_games, 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
