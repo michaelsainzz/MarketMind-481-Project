@@ -135,9 +135,9 @@ def _select_event(
 
 
 def _validate_quote_contract(
-    game: Game, event: MarketEvent, quote: Quote
+    game: Game, event: MarketEvent, quote: Quote, *, pregame: bool = True
 ) -> tuple[Team | None, MatchState | None, str | None]:
-    if quote.observed_at >= game.tipoff:
+    if pregame and quote.observed_at >= game.tipoff:
         return (
             None,
             MatchState.NOT_PREGAME,
@@ -218,6 +218,29 @@ def _validate_quote_contract(
         )
 
     return team, None, None
+
+
+def current_quotes(game: Game, event: MarketEvent | None) -> dict[str, Quote]:
+    """Return the event's validated contracts by team code, ignoring the tipoff gate.
+
+    Applies the same series, event-ticker, YES-team and winner-rule checks as
+    :func:`match_game` but not the pregame check, so a game underway can still
+    show its current Kalshi asks. These quotes are display-only: they are not a
+    pregame comparison and never feed the observation log or evaluation.
+    """
+    if event is None or event.series_ticker != "KXNBAGAME":
+        return {}
+    parsed = parse_event_ticker(event.event_ticker)
+    if parsed != (game.schedule_date, game.away.code, game.home.code):
+        return {}
+    quotes: dict[str, Quote] = {}
+    for quote in event.quotes.values():
+        team, err_state, _ = _validate_quote_contract(game, event, quote, pregame=False)
+        if err_state is None and team is not None:
+            if team.code in quotes:
+                return {}  # two contracts for one team: ambiguous, show nothing
+            quotes[team.code] = quote
+    return quotes
 
 
 def match_game(

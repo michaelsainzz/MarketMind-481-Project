@@ -7,6 +7,7 @@ Fixtures come from the real Dec 1 observation in docs/examples. The second game
 from __future__ import annotations
 
 import copy
+import dataclasses
 from datetime import datetime, timezone
 from decimal import Decimal
 import json
@@ -14,6 +15,7 @@ from pathlib import Path
 import unittest
 
 from marketmind_dashboard import kalshi, live, nba
+from marketmind_dashboard.matching import current_quotes
 from marketmind_dashboard.models import DataError, Forecast, Game, MatchState
 
 
@@ -59,6 +61,12 @@ class FakeFetch:
         return copy.deepcopy(payload), seen
 
 
+def underway_payload() -> dict:
+    started = copy.deepcopy(EXAMPLE["nba_scoreboard"]["game"])
+    started.update(gameStatus=2, gameStatusText="Q1 10:00")
+    return {"scoreboard": {"gameDate": "2026-12-01", "games": [started]}}
+
+
 def fetch_with(scoreboard: dict) -> FakeFetch:
     return FakeFetch({
         nba.SCOREBOARD_URL: (scoreboard, NBA_SEEN),
@@ -86,12 +94,30 @@ class LiveSlateTest(unittest.TestCase):
             live.load_live_slate(fetch=FakeFetch({}))
 
     def test_game_underway_is_not_pregame_even_with_a_market(self):
-        started = copy.deepcopy(EXAMPLE["nba_scoreboard"]["game"])
-        started.update(gameStatus=2, gameStatusText="Q1 10:00")
-        payload = {"scoreboard": {"gameDate": "2026-12-01", "games": [started]}}
-        slate = live.load_live_slate(fetch=fetch_with(payload))
+        slate = live.load_live_slate(fetch=fetch_with(underway_payload()))
         self.assertIs(slate.matchups[0].state, MatchState.NOT_PREGAME)
         self.assertFalse(slate.matchups[0].quotes)
+
+    def test_game_underway_keeps_event_for_validated_current_asks(self):
+        slate = live.load_live_slate(fetch=fetch_with(underway_payload()))
+        game = slate.matchups[0].game
+        current = current_quotes(game, slate.events[game.game_id])
+        self.assertEqual({code: q.ask_cents for code, q in current.items()},
+                         {"IND": Decimal("47"), "CLE": Decimal("55")})
+
+    def test_current_quotes_rejects_wrong_event_and_wrong_yes_team(self):
+        slate = live.load_live_slate(fetch=fetch_with(underway_payload()))
+        game = slate.matchups[0].game
+        event = slate.events[game.game_id]
+        other_event = dataclasses.replace(event, event_ticker="KXNBAGAME-26DEC02INDCLE")
+        self.assertEqual(current_quotes(game, other_event), {})
+        self.assertEqual(current_quotes(game, None), {})
+
+        payload = kalshi_payload()
+        for market in payload["markets"]:
+            market["yes_sub_title"] = "Cleveland"  # both contracts claim CLE
+        bad = kalshi.parse_event(payload, source_url=event.source.url, observed_at=KALSHI_SEEN)
+        self.assertEqual(set(current_quotes(game, bad)), {"CLE"})
 
     def test_forecaster_sees_only_the_game_and_is_attached_before_tipoff(self):
         seen: list[object] = []

@@ -1,12 +1,14 @@
 """Run with `python -m streamlit run app.py` from the repository root."""
 
 from datetime import datetime
+from typing import Mapping
 from zoneinfo import ZoneInfo
 
 import streamlit as st
 
 from marketmind_dashboard import kalshi, live, replay
-from marketmind_dashboard.models import DataError, Matchup, MatchState
+from marketmind_dashboard.matching import current_quotes
+from marketmind_dashboard.models import DataError, MarketEvent, Matchup, MatchState, Quote
 
 
 EASTERN = ZoneInfo("America/New_York")
@@ -22,7 +24,21 @@ def live_slate() -> live.LiveSlate:
     return live.load_live_slate()
 
 
-def render_matchup(matchup: Matchup, *, is_replay: bool, note: str | None = None) -> None:
+def ask_text(quote: Quote | None) -> str:
+    if quote is None:
+        return "Unavailable"
+    if quote.ask_cents is None:
+        return f"No ask ({quote.status})" if quote.status else "No ask"
+    return f"{quote.ask_cents.normalize():f}¢"
+
+
+def render_matchup(
+    matchup: Matchup,
+    *,
+    is_replay: bool,
+    note: str | None = None,
+    event: MarketEvent | None = None,
+) -> None:
     game = matchup.game
     st.caption(f"Tipoff · {eastern_time(game.tipoff)}")
 
@@ -48,14 +64,24 @@ def render_matchup(matchup: Matchup, *, is_replay: bool, note: str | None = None
             st.warning(f"No pregame market comparison: {matchup.detail}")
     if note:
         st.caption(note)
+
+    # A game the pregame gate rejected can still show its current (in-game) asks,
+    # labeled separately; they never enter the observation log or evaluation.
+    in_game = {} if is_replay or matchup.state is MatchState.MATCHED else current_quotes(game, event)
+    if in_game:
+        st.subheader("Current Kalshi YES prices")
+        st.caption("Live asks read now, after tipoff or outside the pregame gate. "
+                   "Not a pregame comparison and not logged for evaluation.")
+    shown = in_game or matchup.quotes
     for column, team in zip(st.columns(2), (game.away, game.home)):
-        quote = matchup.quote_for(team)
+        quote = shown.get(team.code)
         with column:
-            st.metric(team.label, f"{quote.ask_cents.normalize():f}¢" if quote else "Unavailable")
+            st.metric(team.label, ask_text(quote))
             if quote:
                 st.markdown(f"[{quote.ticker}]({kalshi.market_url(quote.ticker)})")
 
-    market_source = matchup.event.source if matchup.market_available and matchup.event else None
+    market_source = (matchup.event.source if matchup.market_available and matchup.event
+                     else event.source if in_game and event else None)
     if market_source:
         st.caption(f"Kalshi observation · {eastern_time(market_source.observed_at)}")
 
@@ -91,7 +117,9 @@ def show_live() -> None:
         return
     by_label = {m.game.label: m for m in slate.matchups}
     matchup = by_label[st.selectbox("Matchup", list(by_label))]
-    render_matchup(matchup, is_replay=False, note=slate.errors.get(matchup.game.game_id))
+    game_id = matchup.game.game_id
+    render_matchup(matchup, is_replay=False, note=slate.errors.get(game_id),
+                   event=slate.events.get(game_id))
     if st.button("Refresh live data"):
         live_slate.clear()
         st.rerun()

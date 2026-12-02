@@ -8,13 +8,13 @@ receives only the NBA ``Game``; Kalshi data is never passed to it.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Callable
 
 from .fetching import Fetcher, fetch_json
 from .kalshi import event_ticker_for_game, fetch_event_for_game
 from .matching import match_game
-from .models import DataError, Forecast, Game, Matchup
+from .models import DataError, Forecast, Game, MarketEvent, Matchup
 from .nba import Scoreboard, fetch_scoreboard
 
 
@@ -23,11 +23,16 @@ Forecaster = Callable[[Game], "Forecast | None"]
 
 @dataclass(frozen=True)
 class LiveSlate:
-    """Matchups for one NBA scoreboard day plus per-game read/forecast errors."""
+    """Matchups for one NBA scoreboard day plus per-game read/forecast errors.
+
+    ``events`` keeps each game's fetched Kalshi event by game ID, including
+    games the pregame gate rejected, so the dashboard can show current asks.
+    """
 
     scoreboard: Scoreboard
     matchups: tuple[Matchup, ...]
     errors: dict[str, str]
+    events: dict[str, MarketEvent] = field(default_factory=dict)
 
 
 def _forecast_for(game: Game, forecaster: Forecaster | None) -> tuple[Forecast | None, str | None]:
@@ -53,6 +58,7 @@ def build_slate(
     """
     matchups: list[Matchup] = []
     errors: dict[str, str] = {}
+    events: dict[str, MarketEvent] = {}
     for game in scoreboard.games:
         notes: list[str] = []
         forecast, forecast_error = _forecast_for(game, forecaster)
@@ -63,10 +69,12 @@ def build_slate(
         except DataError as exc:
             event = None
             notes.append(f"Kalshi {event_ticker_for_game(game)} unavailable: {exc}")
+        if event is not None:
+            events[game.game_id] = event
         if notes:
             errors[game.game_id] = "; ".join(notes)
         matchups.append(match_game(game, event, forecast=forecast))
-    return LiveSlate(scoreboard, tuple(matchups), errors)
+    return LiveSlate(scoreboard, tuple(matchups), errors, events)
 
 
 def load_live_slate(
