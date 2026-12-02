@@ -67,6 +67,10 @@ December 8 submission defers the portfolio and the 30-day experiment.
 
 ## Post-MVP product evaluation (Phases 1–7)
 
+The [Phase 1 plan](product/PHASE-1.md) defines the first supervised
+comparison and its promotion gate. Pair every evaluation game and cutoff
+across unchanged Elo, the fitted Elo-only reference and the richer model.
+
 Start designing the protocol with the richer NBA dataset and freeze it before
 prospective collection. Version the eligible game and contract rules, decision
 time and quote freshness, split dates, feature availability, model and prompt
