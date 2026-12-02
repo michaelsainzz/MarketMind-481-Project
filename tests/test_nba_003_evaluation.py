@@ -259,8 +259,24 @@ class PregameEvidenceTest(unittest.TestCase):
             path.write_text(",".join(evaluation.LEGACY_COLUMNS) + "\n" + ",".join(cells) + "\n",
                             encoding="utf-8")
             (loaded,) = evaluation.read_observations(path)
-        self.assertIsNone(loaded.collection_started_at)
-        self.assertTrue(loaded.is_pregame_market)
+            self.assertIsNone(loaded.collection_started_at)
+            self.assertTrue(loaded.is_pregame_market)
+            current = replace(row, collection_started_at=row.logged_at - timedelta(minutes=6))
+            self.assertEqual(evaluation.append_observations(path, [current]), 1)
+            self.assertEqual(evaluation.read_observations(path), [loaded, current])
+            self.assertEqual(path.read_text(encoding="utf-8").splitlines()[0],
+                             ",".join(evaluation.COLUMNS))
+
+
+    def test_failed_legacy_upgrade_preserves_original_file(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "legacy.csv"
+            original = ",".join(evaluation.LEGACY_COLUMNS) + "\ntruncated,row\n"
+            path.write_text(original, encoding="utf-8")
+            with self.assertRaisesRegex(evaluation.DataError, "malformed legacy row"):
+                evaluation.append_observations(path, [real_row()])
+            self.assertEqual(path.read_text(encoding="utf-8"), original)
+            self.assertEqual(list(path.parent.iterdir()), [path])
 
 
 if __name__ == "__main__":

@@ -32,6 +32,7 @@ from dataclasses import asdict, dataclass, fields
 from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import Iterable, Mapping, Sequence
 
 from .models import NBA_FINAL, NBA_SCHEDULED, DataError, Game, Matchup, MatchState
@@ -73,6 +74,8 @@ class Observation:
     def __post_init__(self) -> None:
         if self.mode not in MODES:
             raise DataError(f"mode must be one of {MODES}")
+        if self.logged_at is None or self.tipoff is None:
+            raise DataError("logged_at and tipoff are required")
         for stamp in (self.logged_at, self.tipoff, self.market_observed_at,
                       self.nba_observed_at, self.forecast_cutoff, self.collection_started_at):
             if stamp is not None and (stamp.tzinfo is None or stamp.utcoffset() is None):
@@ -210,23 +213,58 @@ def _parse(name: str, text: str) -> object:
     return text
 
 
+def _append_rows(writer, observations: Iterable[Observation]) -> None:
+    for row in observations:
+        data = asdict(row)
+        writer.writerow([_cell(data[name]) for name in COLUMNS])
+
+
+def _upgrade_and_append(path: Path, observations: Iterable[Observation]) -> None:
+    """Extend a legacy header and its rows before replacing the observation log."""
+    temporary_path = None
+    try:
+        with (
+            path.open(newline="", encoding="utf-8") as original,
+            NamedTemporaryFile(mode="w", dir=path.parent, newline="", encoding="utf-8",
+                               delete=False) as upgraded,
+        ):
+            temporary_path = Path(upgraded.name)
+            reader = csv.reader(original)
+            if tuple(next(reader, [])) != LEGACY_COLUMNS:
+                raise DataError(f"{path} changed while opening it for migration")
+            writer = csv.writer(upgraded)
+            writer.writerow(COLUMNS)
+            for values in reader:
+                if not values:
+                    continue
+                if len(values) != len(LEGACY_COLUMNS):
+                    raise DataError(f"{path}:{reader.line_num} has a malformed legacy row")
+                writer.writerow([*values, ""])
+            _append_rows(writer, observations)
+        temporary_path.replace(path)
+    finally:
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
+
+
 def append_observations(path: Path, observations: Iterable[Observation]) -> int:
-    """Append rows to ``path``, writing the header only for a new file."""
+    """Append rows, upgrading a legacy header without discarding observations."""
     rows = list(observations)
     path.parent.mkdir(parents=True, exist_ok=True)
     new_file = not path.exists() or path.stat().st_size == 0
     if not new_file:
         with path.open(newline="", encoding="utf-8") as handle:
-            header = next(csv.reader(handle), [])
-        if tuple(header) != COLUMNS:
+            header = tuple(next(csv.reader(handle), []))
+        if header == LEGACY_COLUMNS:
+            _upgrade_and_append(path.resolve(), rows)
+            return len(rows)
+        if header != COLUMNS:
             raise DataError(f"{path} has a different header; write to a new file")
     with path.open("a", newline="", encoding="utf-8") as handle:
         writer = csv.writer(handle)
         if new_file:
             writer.writerow(COLUMNS)
-        for row in rows:
-            data = asdict(row)
-            writer.writerow([_cell(data[name]) for name in COLUMNS])
+        _append_rows(writer, rows)
     return len(rows)
 
 
@@ -236,13 +274,13 @@ def read_observations(path: Path) -> list[Observation]:
         header = tuple(reader.fieldnames or ())
         if header not in (COLUMNS, LEGACY_COLUMNS):
             raise DataError(f"{path} is not a MarketMind observation log")
-        try:
-            return [
-                Observation(**{name: _parse(name, row[name]) for name in header})
-                for row in reader
-            ]
-        except (ValueError, ArithmeticError) as exc:
-            raise DataError(f"{path} has a malformed row: {exc}") from exc
+        observations = []
+        for row in reader:
+            try:
+                observations.append(Observation(**{name: _parse(name, row[name]) for name in header}))
+            except (ValueError, ArithmeticError, TypeError) as exc:
+                raise DataError(f"{path}:{reader.line_num} has a malformed row: {exc}") from exc
+        return observations
 
 
 # --- Outcomes -------------------------------------------------------------

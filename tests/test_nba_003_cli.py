@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import csv
 import io
 import json
 from pathlib import Path
@@ -95,6 +96,25 @@ class CliTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertLessEqual(row.collection_started_at, read_at[0])
         self.assertGreaterEqual(row.logged_at, read_at[0])
+
+    def test_evaluate_reports_blank_required_timestamps_without_a_traceback(self):
+        with TemporaryDirectory() as directory:
+            log = Path(directory) / "observations.csv"
+            schedule = Path(directory) / "schedule.json"
+            synthetic_schedule(schedule)
+            run("snapshot", "--replay", "--log", str(log))
+            with log.open(newline="", encoding="utf-8") as handle:
+                header, original = csv.reader(handle)
+            for field in ("logged_at", "tipoff"):
+                with self.subTest(field=field):
+                    row = original.copy()
+                    row[header.index(field)] = ""
+                    with log.open("w", newline="", encoding="utf-8") as handle:
+                        csv.writer(handle).writerows([header, row])
+                    code, _, err = run("evaluate", "--log", str(log), "--schedule-file", str(schedule))
+                    self.assertEqual(code, 1)
+                    self.assertIn("observations.csv:2 has a malformed row", err)
+                    self.assertIn("logged_at and tipoff are required", err)
 
     def test_non_final_schedule_leaves_games_unresolved(self):
         with TemporaryDirectory() as directory:

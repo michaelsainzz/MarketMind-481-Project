@@ -43,9 +43,11 @@ has market prices but does not contain an Elo forecast. The source links are
 optional and open the public data sources separately.
 
 Choose **Live today** at the top of the page to read today's NBA scoreboard
-and the matching Kalshi `KXNBAGAME` events (public, read-only, no keys).
-Games that have started or have no valid market show "Unavailable" with the
-reason.
+and the matching Kalshi `KXNBAGAME` events (public, read-only, no keys). The
+view refreshes about every 15 seconds while it is open and shows the NBA game
+status, available scores and their observation time. In-game Kalshi asks
+appear separately from the pregame comparison, with their own observation
+time. **Refresh live data** requests an immediate update.
 
 Run checks with `python -m unittest discover -s tests -v`.
 
@@ -58,9 +60,11 @@ python -m marketmind_dashboard.cli evaluate --out output/results.csv
 python -m marketmind_dashboard.cli paper --edge 0.05 --out output/paper.csv
 ```
 
-Observations go to `data/observations.csv`. Run `snapshot` before tipoffs;
-each game is scored from its latest matched observation before tipoff, and
-only once the NBA schedule marks it final. Paper trades are simulated: no
+Observations go to `data/observations.csv`. Run `snapshot` before tipoffs.
+When appending to a legacy log, the command preserves existing rows and adds a
+blank collection-start field for those rows. Each metric uses its latest
+eligible pregame observation per game and scores it after the NBA result is
+final. Paper trades are simulated: no
 orders are placed, and fees, slippage and ask size are not modeled.
 
 ## Start here

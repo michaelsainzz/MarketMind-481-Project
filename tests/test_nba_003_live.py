@@ -98,6 +98,23 @@ class LiveSlateTest(unittest.TestCase):
         self.assertIs(slate.matchups[0].state, MatchState.NOT_PREGAME)
         self.assertFalse(slate.matchups[0].quotes)
 
+    def test_scoreboard_keeps_partial_scores_out_of_game_results(self):
+        payload = underway_payload()
+        raw = payload["scoreboard"]["games"][0]
+        raw["awayTeam"]["score"], raw["homeTeam"]["score"] = "0", "unavailable"
+        scoreboard = nba.fetch_scoreboard(fetch=fetch_with(payload))
+        (game,) = scoreboard.games
+        self.assertEqual(scoreboard.scores[game.game_id], nba.ScoreboardScore(away=0, home=None))
+        self.assertIsNone(game.away_score)
+        self.assertIsNone(game.home_score)
+
+        raw.update(gameStatus=3, gameStatusText="Final")
+        raw["homeTeam"]["score"] = 101
+        scoreboard = nba.fetch_scoreboard(fetch=fetch_with(payload))
+        (game,) = scoreboard.games
+        self.assertEqual(scoreboard.scores[game.game_id], nba.ScoreboardScore(away=0, home=101))
+        self.assertEqual((game.away_score, game.home_score), (0, 101))
+
     def test_game_underway_keeps_event_for_validated_current_asks(self):
         slate = live.load_live_slate(fetch=fetch_with(underway_payload()))
         game = slate.matchups[0].game

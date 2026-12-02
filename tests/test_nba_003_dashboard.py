@@ -15,11 +15,11 @@ from unittest.mock import patch
 import streamlit as st
 from streamlit.testing.v1 import AppTest
 
-from marketmind_dashboard import live
+from marketmind_dashboard import kalshi, live, nba
 from marketmind_dashboard.models import DataError, Forecast
 
 from tests.test_nba_003_live import (
-    SYNTHETIC_GAME, fetch_with, scoreboard_payload, underway_payload,
+    SYNTHETIC_GAME, fetch_with, kalshi_payload, scoreboard_payload, underway_payload,
 )
 
 
@@ -40,8 +40,20 @@ def forecast_slate():
     return REAL_LOAD(fetch=fetch_with(scoreboard_payload()), forecaster=forecaster)
 
 
-def underway_slate():
-    return REAL_LOAD(fetch=fetch_with(underway_payload()))
+def underway_slate(*, away=0, home=12, seen=TIPOFF + timedelta(seconds=10), quote_time=None):
+    payload = underway_payload()
+    game = payload["scoreboard"]["games"][0]
+    game["awayTeam"]["score"], game["homeTeam"]["score"] = away, home
+    fetch = fetch_with(payload)
+    fetch.responses[nba.SCOREBOARD_URL] = (payload, seen)
+    ticker = kalshi.event_url("KXNBAGAME-26DEC01INDCLE")
+    fetch.responses[ticker] = (kalshi_payload(), quote_time or seen + timedelta(seconds=1))
+
+    def forecaster(game):
+        return Forecast(game.game_id, TIPOFF - timedelta(hours=2),
+                        Decimal("0.6"), Decimal("0.4"), "test-model")
+
+    return REAL_LOAD(fetch=fetch, forecaster=forecaster)
 
 
 def failing_slate():
@@ -86,7 +98,7 @@ class LiveDashboardTest(unittest.TestCase):
                                               "Cleveland Cavaliers": "Unavailable"})
                     self.assertIn("pregame forecast is no longer shown", app.info[0].value)
                     self.assertIn("has passed since these prices were read", app.warning[0].value)
-                    self.assertTrue(any("read before tipoff" in c.value for c in app.caption))
+                    self.assertTrue(any("predate the confirmed start" in c.value for c in app.caption))
         self.assertEqual(len(calls), 1)  # one cached fetch throughout
 
     def test_replay_keeps_its_historical_data_after_tipoff(self):
@@ -113,15 +125,51 @@ class LiveDashboardTest(unittest.TestCase):
             self.assertIn("No pregame market comparison", app.warning[0].value)
             self.assertTrue(any("KXNBAGAME-26DEC01PHXDEN unavailable" in c.value for c in app.caption))
 
-    def test_game_underway_shows_current_asks_labeled_in_game(self):
-        app = self.open_live(underway_slate)
+    def test_live_scores_and_current_asks_update_on_refresh(self):
+        before = underway_slate()
+        after = underway_slate(away=7, home=16, seen=TIPOFF + timedelta(seconds=35))
+        with (
+            patch.object(live, "load_live_slate", side_effect=[before, after]) as fetch,
+            patch.object(live, "utc_now", lambda: TIPOFF + timedelta(seconds=40)),
+        ):
+            app = AppTest.from_file(str(APP)).run()
+            app.radio[0].set_value("Live today").run()
+            self.assertFalse(app.exception)
+            self.assertIn("No pregame market comparison", app.warning[0].value)
+            self.assertTrue(any("at or after scheduled tipoff" in c.value for c in app.caption))
+            self.assertEqual({m.label: m.value for m in app.metric}, {
+                "Indiana Pacers · score": "0", "Cleveland Cavaliers · score": "12",
+                "Indiana Pacers": "47¢", "Cleveland Cavaliers": "55¢",
+            })
+
+            next(button for button in app.button if button.label == "Refresh live data").click().run()
+            self.assertFalse(app.exception)
+            self.assertEqual(app.selectbox[0].value, "Indiana Pacers at Cleveland Cavaliers")
+            self.assertEqual({m.label: m.value for m in app.metric}, {
+                "Indiana Pacers · score": "7", "Cleveland Cavaliers · score": "16",
+                "Indiana Pacers": "47¢", "Cleveland Cavaliers": "55¢",
+            })
+            self.assertEqual(fetch.call_count, 2)
+
+    def test_nba_status_hides_forecast_and_stale_asks_before_scheduled_tipoff(self):
+        seen = PREGAME - timedelta(seconds=1)
+        stale = underway_slate(seen=seen, quote_time=seen - timedelta(seconds=2))
+        app = self.open_live(lambda: stale)
         self.assertFalse(app.exception)
-        self.assertIn("No pregame market comparison", app.warning[0].value)
-        self.assertTrue(any(h.value == "Current Kalshi YES prices" for h in app.subheader))
-        self.assertTrue(any("Not a pregame comparison" in c.value for c in app.caption))
-        self.assertEqual({m.label: m.value for m in app.metric},
-                         {"Indiana Pacers": "47¢", "Cleveland Cavaliers": "55¢"})
-        self.assertFalse(app.dataframe)  # no all-games table
+        self.assertTrue(any("pregame forecast is no longer shown" in item.value for item in app.info))
+        self.assertEqual({m.label: m.value for m in app.metric}, {
+            "Indiana Pacers · score": "0", "Cleveland Cavaliers · score": "12",
+            "Indiana Pacers": "Unavailable", "Cleveland Cavaliers": "Unavailable",
+        })
+        self.assertTrue(any("predate the confirmed start" in item.value for item in app.caption))
+
+    def test_reports_early_live_ask_using_nba_status_without_claiming_after_tipoff(self):
+        early = underway_slate(seen=PREGAME - timedelta(seconds=2))
+        app = self.open_live(lambda: early)
+        captions = [item.value for item in app.caption]
+        self.assertIn("Asks observed after the NBA reported the game had started.", captions)
+        self.assertFalse(any("at or after scheduled tipoff" in item for item in captions))
+        self.assertEqual([m.value for m in app.metric][-2:], ["47¢", "55¢"])
 
     def test_live_failure_is_readable_and_replay_is_default(self):
         app = self.open_live(failing_slate)

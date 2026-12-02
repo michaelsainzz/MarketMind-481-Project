@@ -99,3 +99,14 @@ shown as a pregame comparison once the game starts. Separately, Dustin asked
 for live mode to show validated in-game Kalshi YES asks after tipoff; these
 are labeled as in-game, show only when read after tipoff, and never enter the
 observation log or evaluation.
+
+## December 1, 2026 — Live scores alongside in-game prices
+
+Michael confirmed that Live today should keep in-game Kalshi asks and show
+updating NBA scores. The live panel refreshes about every 15 seconds while
+open. An NBA in-progress or final status ends the live pregame forecast even
+if the scheduled tipoff is in the future. In-game quotes must be captured at
+or after scheduled tipoff or after an NBA observation that confirms the game
+has started. The display labels which evidence applies. In-progress scores
+stay in the scoreboard display records. Forecast and evaluation inputs
+continue to use final NBA scores only.
