@@ -41,10 +41,16 @@ def render_matchup(
 ) -> None:
     game = matchup.game
     st.caption(f"Tipoff · {eastern_time(game.tipoff)}")
+    # The live slate is cached, so re-check tipoff against the clock on every render:
+    # a matchup fetched pregame stops being a pregame comparison once tipoff passes.
+    started = not is_replay and live.utc_now() >= game.tipoff
+    pregame = is_replay or (matchup.state is MatchState.MATCHED and not started)
 
     st.header("Win forecast")
     forecast = matchup.forecast
-    if forecast is None:
+    if forecast is not None and started:
+        st.info("Tipoff has passed, so the pregame forecast is no longer shown live.")
+    elif forecast is None:
         st.info("Forecast unavailable. No Elo forecast was saved for this replay."
                 if is_replay else "Forecast unavailable. The Elo model (NBA-006) is not connected yet.")
     else:
@@ -60,19 +66,31 @@ def render_matchup(
         st.caption("Historical YES asks captured before tipoff, in cents per contract.")
     else:
         st.caption("Current YES asks before tipoff, in cents per contract. Prices are not probabilities.")
-        if matchup.state is not MatchState.MATCHED:
+        if matchup.state is MatchState.MATCHED and started:
+            st.warning(f"No pregame market comparison: NBA tipoff at {eastern_time(game.tipoff)} "
+                       "has passed since these prices were read.")
+        elif matchup.state is not MatchState.MATCHED:
             st.warning(f"No pregame market comparison: {matchup.detail}")
     if note:
         st.caption(note)
 
-    # A game the pregame gate rejected can still show its current (in-game) asks,
-    # labeled separately; they never enter the observation log or evaluation.
-    in_game = {} if is_replay or matchup.state is MatchState.MATCHED else current_quotes(game, event)
-    if in_game:
-        st.subheader("Current Kalshi YES prices")
-        st.caption("Live asks read now, after tipoff or outside the pregame gate. "
-                   "Not a pregame comparison and not logged for evaluation.")
-    shown = in_game or matchup.quotes
+    # A game past the pregame gate can still show its in-game asks, labeled
+    # separately; they never enter the observation log or evaluation. Asks read
+    # before tipoff are not shown as in-game prices.
+    in_game: Mapping[str, Quote] = {}
+    if not pregame:
+        candidates = current_quotes(game, event)
+        read_in_game = event is not None and (
+            event.source.observed_at >= game.tipoff or not game.is_scheduled)
+        if candidates and read_in_game:
+            in_game = candidates
+            st.subheader("Current Kalshi YES prices")
+            st.caption("Live asks read after tipoff. "
+                       "Not a pregame comparison and not logged for evaluation.")
+        elif candidates:
+            st.caption("These asks were read before tipoff. "
+                       "Select Refresh live data for current in-game prices.")
+    shown = matchup.quotes if pregame else in_game
     for column, team in zip(st.columns(2), (game.away, game.home)):
         quote = shown.get(team.code)
         with column:
@@ -80,7 +98,7 @@ def render_matchup(
             if quote:
                 st.markdown(f"[{quote.ticker}]({kalshi.market_url(quote.ticker)})")
 
-    market_source = (matchup.event.source if matchup.market_available and matchup.event
+    market_source = (matchup.event.source if pregame and matchup.market_available and matchup.event
                      else event.source if in_game and event else None)
     if market_source:
         st.caption(f"Kalshi observation · {eastern_time(market_source.observed_at)}")

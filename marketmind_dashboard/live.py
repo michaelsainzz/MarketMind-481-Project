@@ -9,6 +9,7 @@ receives only the NBA ``Game``; Kalshi data is never passed to it.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from typing import Callable
 
 from .fetching import Fetcher, fetch_json
@@ -19,6 +20,11 @@ from .nba import Scoreboard, fetch_scoreboard
 
 
 Forecaster = Callable[[Game], "Forecast | None"]
+
+
+def utc_now() -> datetime:
+    """The current time; the dashboard checks tipoff against it on every render."""
+    return datetime.now(timezone.utc)
 
 
 @dataclass(frozen=True)
