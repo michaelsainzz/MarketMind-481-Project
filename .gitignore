@@ -22,3 +22,6 @@ data/private/
 *.sqlite
 *.sqlite3
 *.db
+
+# Observation log writer locks
+.*.marketmind.lock

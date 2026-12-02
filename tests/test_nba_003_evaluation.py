@@ -276,7 +276,52 @@ class PregameEvidenceTest(unittest.TestCase):
             with self.assertRaisesRegex(evaluation.DataError, "malformed legacy row"):
                 evaluation.append_observations(path, [real_row()])
             self.assertEqual(path.read_text(encoding="utf-8"), original)
-            self.assertEqual(list(path.parent.iterdir()), [path])
+            self.assertEqual(
+                set(path.parent.iterdir()), {path, path.with_name(".legacy.csv.marketmind.lock")}
+            )
+
+
+    def test_concurrent_appends_keep_both_rows_during_legacy_upgrade(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+        from unittest.mock import patch
+
+        row = real_row()
+        first = replace(row, game_id="first")
+        second = replace(row, game_id="second")
+        entered_upgrade = Event()
+        release_upgrade = Event()
+        second_started = Event()
+        upgrade = evaluation._upgrade_and_append
+
+        def pause_upgrade(path, rows):
+            entered_upgrade.set()
+            if not release_upgrade.wait(timeout=5):
+                raise TimeoutError("test did not release the first writer")
+            upgrade(path, rows)
+
+        def append_second(path):
+            second_started.set()
+            return evaluation.append_observations(path, [second])
+
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "legacy.csv"
+            cells = [evaluation._cell(getattr(row, name)) for name in evaluation.LEGACY_COLUMNS]
+            path.write_text(",".join(evaluation.LEGACY_COLUMNS) + "\n" + ",".join(cells) + "\n",
+                            encoding="utf-8")
+            with patch.object(evaluation, "_upgrade_and_append", side_effect=pause_upgrade) as migrate:
+                with ThreadPoolExecutor(max_workers=2) as writers:
+                    initial = writers.submit(evaluation.append_observations, path, [first])
+                    try:
+                        self.assertTrue(entered_upgrade.wait(timeout=5))
+                        following = writers.submit(append_second, path)
+                        self.assertTrue(second_started.wait(timeout=5))
+                    finally:
+                        release_upgrade.set()
+                    self.assertEqual(initial.result(timeout=5), 1)
+                    self.assertEqual(following.result(timeout=5), 1)
+                self.assertEqual(migrate.call_count, 1)
+            self.assertEqual(evaluation.read_observations(path), [row, first, second])
 
 
 if __name__ == "__main__":

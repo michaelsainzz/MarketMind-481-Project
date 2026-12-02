@@ -31,6 +31,7 @@ import csv
 from dataclasses import asdict, dataclass, fields
 from datetime import date, datetime
 from decimal import Decimal
+import os
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Iterable, Mapping, Sequence
@@ -247,24 +248,42 @@ def _upgrade_and_append(path: Path, observations: Iterable[Observation]) -> None
             temporary_path.unlink(missing_ok=True)
 
 
+def _lock_observation_writer(fd: int) -> None:
+    """Hold an exclusive advisory lock until the sidecar descriptor closes."""
+    if os.name == "nt":
+        import msvcrt
+
+        msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
+    else:
+        import fcntl
+
+        fcntl.flock(fd, fcntl.LOCK_EX)
+
+
 def append_observations(path: Path, observations: Iterable[Observation]) -> int:
     """Append rows, upgrading a legacy header without discarding observations."""
     rows = list(observations)
+    path = path.resolve()
     path.parent.mkdir(parents=True, exist_ok=True)
-    new_file = not path.exists() or path.stat().st_size == 0
-    if not new_file:
-        with path.open(newline="", encoding="utf-8") as handle:
-            header = tuple(next(csv.reader(handle), []))
-        if header == LEGACY_COLUMNS:
-            _upgrade_and_append(path.resolve(), rows)
-            return len(rows)
-        if header != COLUMNS:
-            raise DataError(f"{path} has a different header; write to a new file")
-    with path.open("a", newline="", encoding="utf-8") as handle:
-        writer = csv.writer(handle)
-        if new_file:
-            writer.writerow(COLUMNS)
-        _append_rows(writer, rows)
+    # The sidecar remains stable even when an atomic upgrade replaces the CSV.
+    lock_path = path.with_name(f".{path.name}.marketmind.lock")
+    with lock_path.open("a+b") as lock:
+        lock.seek(0)
+        _lock_observation_writer(lock.fileno())
+        new_file = not path.exists() or path.stat().st_size == 0
+        if not new_file:
+            with path.open(newline="", encoding="utf-8") as handle:
+                header = tuple(next(csv.reader(handle), []))
+            if header == LEGACY_COLUMNS:
+                _upgrade_and_append(path, rows)
+                return len(rows)
+            if header != COLUMNS:
+                raise DataError(f"{path} has a different header; write to a new file")
+        with path.open("a", newline="", encoding="utf-8") as handle:
+            writer = csv.writer(handle)
+            if new_file:
+                writer.writerow(COLUMNS)
+            _append_rows(writer, rows)
     return len(rows)
 
 
