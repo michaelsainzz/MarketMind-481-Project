@@ -12,7 +12,9 @@ sees each team's estimated win probability, the favorite, and the NBA inputs
 behind the estimate. When a matching Kalshi team-winner contract is available,
 show the YES ask in cents, the team it represents, the contract ticker and
 link, and the observation time. Keep forecast probabilities and market prices
-distinct. A clearly labeled replay runs from a saved pregame snapshot.
+distinct. A clearly labeled replay runs from a saved pregame snapshot. Live
+mode also shows updating NBA scores and separately labeled in-game Kalshi
+asks when available. In-game prices are excluded from pregame evaluation.
 
 ## Release requirements
 

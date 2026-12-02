@@ -8,7 +8,7 @@ the network.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Any, Mapping, Sequence
 
@@ -16,6 +16,7 @@ from .fetching import Fetcher, fetch_json
 from .models import (
     DataError,
     NBA_FINAL,
+    NBA_IN_PROGRESS,
     Source,
     Team,
     Game,
@@ -36,12 +37,19 @@ SCHEDULE_URL = (
 
 
 @dataclass(frozen=True)
+class ScoreboardScore:
+    away: int | None
+    home: int | None
+
+
+@dataclass(frozen=True)
 class Scoreboard:
     """One day of NBA games plus the observation that produced it."""
 
     schedule_date: date
     games: tuple[Game, ...]
     source: Source
+    scores: Mapping[str, ScoreboardScore] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         _date(self.schedule_date, "schedule_date")
@@ -142,8 +150,14 @@ def _scores(record: Mapping[str, Any], status: int) -> tuple[int | None, int | N
     return _score(home, "home score"), _score(away, "away score")
 
 
-def _scoreboard_game(record: object, schedule_date: date, source: Source) -> Game:
-    raw = _mapping(record, "scoreboard game")
+def _live_score(team: Mapping[str, Any], field_name: str) -> int | None:
+    try:
+        return _score(team, field_name)
+    except DataError:
+        return None
+
+
+def _scoreboard_game(raw: Mapping[str, Any], schedule_date: date, source: Source) -> Game:
     game_id = _text(raw.get("gameId"), "gameId")
     status = _status(raw.get("gameStatus"))
     home_score, away_score = _scores(raw, status)
@@ -171,11 +185,20 @@ def parse_scoreboard(
         _text(scoreboard.get("gameDate"), "scoreboard gameDate")
     )
     source = Source(source_url, observed_at)
-    games = tuple(
-        _scoreboard_game(record, schedule_date, source)
-        for record in _sequence(scoreboard.get("games"), "scoreboard games")
-    )
-    return Scoreboard(schedule_date, games, source)
+    games: list[Game] = []
+    scores: dict[str, ScoreboardScore] = {}
+    for record in _sequence(scoreboard.get("games"), "scoreboard games"):
+        raw = _mapping(record, "scoreboard game")
+        game = _scoreboard_game(raw, schedule_date, source)
+        games.append(game)
+        if game.status == NBA_IN_PROGRESS:
+            scores[game.game_id] = ScoreboardScore(
+                away=_live_score(raw["awayTeam"], "away score"),
+                home=_live_score(raw["homeTeam"], "home score"),
+            )
+        elif game.status == NBA_FINAL:
+            scores[game.game_id] = ScoreboardScore(away=game.away_score, home=game.home_score)
+    return Scoreboard(schedule_date, tuple(games), source, scores)
 
 
 def _date_from_iso(value: str) -> date:

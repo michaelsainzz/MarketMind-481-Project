@@ -72,3 +72,41 @@ report that honestly and leave orchestrated merges review-pending. No provider
 diversity, product success, speedup or autonomous background service is implied.
 The bounded product research workflow and external-action/spending constraints
 remain unchanged. Operational details are in ORCHESTRATION.md.
+
+## December 1, 2026 — NBA-003 redefined; Elo moves to NBA-006
+
+Dustin redefined NBA-003 as market-data integration, evaluation and paper
+trading. The Elo model and forecast export keep their scope under the new ID
+NBA-006, still suggested for Michael; Michael's confirmation is pending.
+Paper trading, previously deferred, enters the release only as a simulated
+ledger over logged pregame observations: one YES contract at the observed ask
+when the model edge meets a declared threshold, settled on the NBA final.
+No orders, keys or account access exist; fees, slippage and ask size are not
+modeled, and a short sample makes no profitability claim. Evaluation uses the
+latest matched observation before tipoff per game, excludes replay rows from
+prospective counts, and treats equal YES asks as a market-favorite tie.
+
+## December 1, 2026 — NBA-003 review fixes and in-game prices
+
+Michael's review issues #5–#8 change three NBA-003 rules. Evaluation now
+selects the latest eligible row per game separately for market, model and
+head-to-head metrics, replacing the single latest matched row above. A live row
+is pregame evidence only when the NBA status was scheduled and the NBA, Kalshi
+and forecast timestamps are present, ordered and before tipoff; the recorded
+time (`logged_at`, taken after the reads) must also precede tipoff. The live
+dashboard re-checks tipoff on every render, so cached pregame data stops being
+shown as a pregame comparison once the game starts. Separately, Dustin asked
+for live mode to show validated in-game Kalshi YES asks after tipoff; these
+are labeled as in-game, show only when read after tipoff, and never enter the
+observation log or evaluation.
+
+## December 1, 2026 — Live scores alongside in-game prices
+
+Michael confirmed that Live today should keep in-game Kalshi asks and show
+updating NBA scores. The live panel refreshes about every 15 seconds while
+open. An NBA in-progress or final status ends the live pregame forecast even
+if the scheduled tipoff is in the future. In-game quotes must be captured at
+or after scheduled tipoff or after an NBA observation that confirms the game
+has started. The display labels which evidence applies. In-progress scores
+stay in the scoreboard display records. Forecast and evaluation inputs
+continue to use final NBA scores only.
