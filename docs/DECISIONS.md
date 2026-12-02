@@ -46,6 +46,20 @@ reconstruction a backtest. Require an earlier NBA date and a tipoff at
 least 24 hours before the historical cutoff for each replay result.
 See [NBA-006](tasks/NBA-006.md).
 
+## December 1, 2026 — Plan the first learned NBA win forecast
+
+Phase 1 pairs the historical NBA data audit with a supervised forecasting
+pilot. A regularized logistic regression on pregame team statistics is the
+recommended first candidate. Compare with unchanged Elo and a fitted
+Elo-only reference so the evaluation can measure what the added features
+contribute. Phase 2 remains the expansion stage for richer inputs and models.
+
+Keep the existing dashboard baseline labeled **Elo Win Forecast** in the
+planned presentation. Show a qualified pilot separately and preserve its
+version, cutoff and provenance. Market asks stay separate. The
+[Phase 1 plan](product/PHASE-1.md) records the data evidence, candidate
+requirements and performance gate. The December 8 release remains Phase 0.
+
 ## Bootstrap: shared instructions and repository workflows
 
 Keep shared rules in AGENTS.md. Use CLAUDE.md and GEMINI.md imports.

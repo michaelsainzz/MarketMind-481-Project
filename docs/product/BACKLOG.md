@@ -1,6 +1,7 @@
 # MarketMind epics and stories
 
-Phase 0 work lives in [current status](../STATUS.md). The proposed post-MVP
+Phase 0 work lives in [current status](../STATUS.md). See the active
+[Phase 1 plan](PHASE-1.md) for the supervised forecasting pilot. The post-MVP
 stories below follow the [product direction](../PROJECT.md) and
 [evaluation protocol](../EVALUATION.md). Leads are suggestions pending team
 agreement. P0 establishes the evidence and model comparison, P1 completes the
@@ -10,8 +11,9 @@ decision-support journey. No post-MVP dates or spending are authorized.
 
 | ID / Phase | User outcome | Basis and dependencies | Suggested lead / priority / state |
 | --- | --- | --- | --- |
-| MM-901 / 1 | As a forecaster, I can reconstruct the NBA evidence available at a past decision. | Current direction; Phase 0 data contract. Resolve sources, access and historical availability. Technical enabler. | Dustin / P0 / Proposed |
-| MM-902 / 2 | As an evaluator, I can measure whether richer NBA-only models add skill over Elo. | Current direction; NBA-006 and MM-901. | Michael / P0 / Blocked |
+| MM-901 / 1 | As a forecaster, I can reconstruct the NBA evidence available at a past decision. | Current direction; Phase 0 data contract. Verify sources, access and historical availability before feature implementation. Technical enabler. | Dustin / P0 / Audit ready |
+| MM-902 / 1–2 | As an evaluator, I can measure whether richer NBA-only models add skill over Elo. Phase 1 starts with a statistical pilot. | Current direction; NBA-006 and MM-901. | Michael / P0 / Blocked on audited inputs |
+| MM-908 / 1 | As a dashboard user, I can compare Elo and an experimental forecast with their sources visible. | Current direction; NBA-004/006. Actual model integration depends on MM-902. | Jeremy / P1 / Proposed design, blocked integration |
 | MM-903 / 3 | As an evaluator, I can measure whether quote inputs improve forecasts beyond NBA data or quotes alone. | Current direction; MM-902 plus timestamped, validated quote coverage. | Michael / P0 / Blocked |
 | MM-904 / 4 | As a researcher, I can see sourced reasoning, uncertainty and skip explanations. | Current direction and MM-301–304; MM-901, forecast interfaces from MM-902/903 and confirmed provider/tool limits. | Michael / P1 / Blocked |
 | MM-905 / 5 | As a user, I can compare qualified NBA markets across an entire eligible slate. | Current direction and MM-503; MM-903/904 and validated live market access. | Jeremy / P1 / Blocked |
@@ -20,12 +22,20 @@ decision-support journey. No post-MVP dates or spending are authorized.
 
 ### Acceptance by story
 
-- **MM-901.** Version and validate timestamped team, player and contextual
-  evidence. Record source, publication/retrieval time, coverage, and missing or
-  conflicting data. An as-of fixture shows late information is excluded.
-- **MM-902.** Version the feature set and model. Reproduce chronological
-  holdout results against Elo with the same games and cutoffs, report
-  calibration and missing coverage, and test target leakage and cold starts.
+- **MM-901.** Start with a source/coverage audit for versioned game, team and
+  schedule data. Record publication or retrieval times, missing fields and
+  conflicts. Hand off a sample pregame feature dataset and an as-of check
+  that excludes late information. Audit box-score and player evidence before
+  adding them as features.
+- **MM-902.** Train a first supervised candidate and fitted Elo-only reference.
+  Version the features and model, reproduce a chronological holdout on the
+  same games and cutoffs as unchanged Elo, report calibration and coverage,
+  and test target leakage and cold starts. Use [Phase 1 gates](PHASE-1.md)
+  before claiming improvement. Phase 2 expands features and model candidates.
+- **MM-908.** Keep **Elo Win Forecast** visible with a separate experimental
+  forecast if reviews allow a pilot. Show versions, cutoffs and sources.
+  Test unavailable features, replay, the live pregame gate, and paired export
+  compatibility with Phase 0 logs.
 - **MM-903.** Reproduce a separately labeled quote-informed model and
   quote-only benchmark beside the NBA-only variants. Align cutoffs and
   cohorts, preserve raw asks, and record stale/missing quote treatment.

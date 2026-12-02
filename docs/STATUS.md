@@ -7,6 +7,15 @@ Python 3.11 environment. Today's accessible logs contain no eligible pregame
 Elo forecast. A live pregame window and prospective forecast sample remain
 evidence gaps for measuring predictive performance.
 
+## Active planning — Phase 1
+
+The [Phase 1 plan](product/PHASE-1.md) specifies a historical data audit, a
+first supervised NBA-only comparison and a separate experimental forecast
+alongside **Elo Win Forecast**. MM-901 is the first actionable work. MM-902
+depends on its data and feature contract, and MM-908 integration depends on
+the reviewed model experiment. The merged course-release scope remains
+Phase 0.
+
 ## Phase 0 build queue
 
 | Task | Outcome | Dependencies | Verified state |
