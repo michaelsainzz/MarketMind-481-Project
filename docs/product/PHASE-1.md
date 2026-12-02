@@ -21,15 +21,17 @@ performance remain pending.
 Train a regularized logistic-regression classifier to estimate the home
 team's win probability. It learns feature weights from prior NBA results.
 Use one versioned feature vector per NBA game and produce a complementary
-away probability. Start with the home-minus-away differences in prior Elo
-strength, rolling point differential and win rate (proposed trailing 5 and
-10 games), plus rest days, back-to-back indicators and venue. Report which
-features were missing and why. Use only team-level inputs with defensible
-pregame availability for the first experiment.
+away probability. Use the baseline `nba-elo-v1` home probability at the
+common cutoff, transformed to log-odds using a fixed clipping rule. Add the
+home-minus-away differences in rolling point differential and win rate
+(proposed trailing 5 and 10 games), plus schedule-based rest and venue.
+Report missing features and their reasons. Use only team-level inputs with
+defensible pregame availability.
 
-Train a second logistic model using the Elo probability alone. Compare
-the full model to that fit as well as unchanged `nba-elo-v1`. This measures
-whether the added statistics help beyond adjusting Elo probabilities.
+Train the fitted Elo-only reference with the identical clipped log-odds,
+cutoff, training windows and preprocessing for that input. Compare the
+full model to that fit and unchanged `nba-elo-v1`. This tests whether the
+added features help beyond adjusting Elo probabilities.
 Use the same outcome and historical forecast cutoff in each run. A
 gradient-boosted model and richer box-score or player inputs are candidates
 for Phase 2, after the first experiment has a reproducible baseline.
@@ -47,14 +49,16 @@ Runtime tool-calling research remains Phase 4.
    continue with an offline development run and label it exploratory.
 2. **Freeze the forecast rules.** Start by testing a common issuance lead
    time such as 60 minutes before scheduled tipoff. Record the rule before
-   running the holdout. Each feature uses only completed prior games whose
-   availability can be justified at that cutoff. Where publication times
-   are absent, document a conservative reconstruction such as the existing
-   earlier-NBA-date and 24-hour rule. Preserve publication and retrieval
-   times when available. Mark reconstructed and prospective rows separately.
-   Version the source manifest, feature formulas, cold-start policy and
-   model artifact. Late results, updated lineups, conflicting identities
-   and missing history need explicit tests.
+   running the holdout. Result-based features use only completed prior games
+   whose availability can be justified at that cutoff. When result
+   publication times are absent, use a documented conservative reconstruction
+   such as the earlier-NBA-date and 24-hour rule. Derive rest and back-to-back
+   indicators from the schedule known at cutoff, with its own availability
+   evidence. Mark them unavailable where schedule history is unverified.
+   Preserve publication and retrieval times when available. Mark reconstructed
+   and prospective rows separately. Version the source manifest, feature
+   formulas, cold-start policy and model artifact. Test late results,
+   schedule revisions, back-to-backs, conflicting identities and missing history.
 3. **Train, tune and test in time order.** Fit scaling, imputation, weights
    and any calibration using only their designated earlier windows. Tune
    on chronological validation blocks and reserve later dates for the final
