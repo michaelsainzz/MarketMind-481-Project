@@ -1,0 +1,169 @@
+{
+  "description": "Selected fields from a post-tipoff NBA season schedule read. Only NBA status 3 scores are retained. These are outcome and matchup metadata, with no pregame forecast observations.",
+  "source_url": "https://nba-prod-us-east-1-mediaops-stats.s3.amazonaws.com/NBA/staticData/scheduleLeagueV2.json",
+  "observed_at": "2026-12-02T06:35:38.711162+00:00",
+  "payload": {
+    "leagueSchedule": {
+      "seasonYear": "2026-27",
+      "gameDates": [
+        {
+          "gameDate": "12/01/2026 00:00:00",
+          "games": [
+            {
+              "gameId": "0022600319",
+              "gameStatus": 3,
+              "gameStatusText": "Final",
+              "gameDateTimeUTC": "2026-12-02T00:00:00Z",
+              "isNeutral": false,
+              "awayTeam": {
+                "teamTricode": "IND",
+                "teamCity": "Indiana",
+                "teamName": "Pacers",
+                "score": 124
+              },
+              "homeTeam": {
+                "teamTricode": "CLE",
+                "teamCity": "Cleveland",
+                "teamName": "Cavaliers",
+                "score": 107
+              }
+            },
+            {
+              "gameId": "0022600320",
+              "gameStatus": 3,
+              "gameStatusText": "Final",
+              "gameDateTimeUTC": "2026-12-02T00:00:00Z",
+              "isNeutral": false,
+              "awayTeam": {
+                "teamTricode": "MEM",
+                "teamCity": "Memphis",
+                "teamName": "Grizzlies",
+                "score": 97
+              },
+              "homeTeam": {
+                "teamTricode": "PHI",
+                "teamCity": "Philadelphia",
+                "teamName": "76ers",
+                "score": 103
+              }
+            },
+            {
+              "gameId": "0022600321",
+              "gameStatus": 3,
+              "gameStatusText": "Final",
+              "gameDateTimeUTC": "2026-12-02T00:30:00Z",
+              "isNeutral": false,
+              "awayTeam": {
+                "teamTricode": "ATL",
+                "teamCity": "Atlanta",
+                "teamName": "Hawks",
+                "score": 100
+              },
+              "homeTeam": {
+                "teamTricode": "MIA",
+                "teamCity": "Miami",
+                "teamName": "Heat",
+                "score": 105
+              }
+            },
+            {
+              "gameId": "0022600322",
+              "gameStatus": 3,
+              "gameStatusText": "Final",
+              "gameDateTimeUTC": "2026-12-02T01:00:00Z",
+              "isNeutral": false,
+              "awayTeam": {
+                "teamTricode": "NYK",
+                "teamCity": "New York",
+                "teamName": "Knicks",
+                "score": 117
+              },
+              "homeTeam": {
+                "teamTricode": "CHI",
+                "teamCity": "Chicago",
+                "teamName": "Bulls",
+                "score": 123
+              }
+            },
+            {
+              "gameId": "0022600323",
+              "gameStatus": 3,
+              "gameStatusText": "Final",
+              "gameDateTimeUTC": "2026-12-02T01:30:00Z",
+              "isNeutral": false,
+              "awayTeam": {
+                "teamTricode": "TOR",
+                "teamCity": "Toronto",
+                "teamName": "Raptors",
+                "score": 114
+              },
+              "homeTeam": {
+                "teamTricode": "HOU",
+                "teamCity": "Houston",
+                "teamName": "Rockets",
+                "score": 119
+              }
+            },
+            {
+              "gameId": "0022600324",
+              "gameStatus": 3,
+              "gameStatusText": "Final",
+              "gameDateTimeUTC": "2026-12-02T02:00:00Z",
+              "isNeutral": false,
+              "awayTeam": {
+                "teamTricode": "LAC",
+                "teamCity": "LA",
+                "teamName": "Clippers",
+                "score": 104
+              },
+              "homeTeam": {
+                "teamTricode": "PHX",
+                "teamCity": "Phoenix",
+                "teamName": "Suns",
+                "score": 94
+              }
+            },
+            {
+              "gameId": "0022600325",
+              "gameStatus": 3,
+              "gameStatusText": "Final               ",
+              "gameDateTimeUTC": "2026-12-02T04:00:00Z",
+              "isNeutral": false,
+              "awayTeam": {
+                "teamTricode": "MIN",
+                "teamCity": "Minnesota",
+                "teamName": "Timberwolves",
+                "score": 113
+              },
+              "homeTeam": {
+                "teamTricode": "POR",
+                "teamCity": "Portland",
+                "teamName": "Trail Blazers",
+                "score": 104
+              }
+            },
+            {
+              "gameId": "0022600326",
+              "gameStatus": 3,
+              "gameStatusText": "Final",
+              "gameDateTimeUTC": "2026-12-02T03:00:00Z",
+              "isNeutral": false,
+              "awayTeam": {
+                "teamTricode": "UTA",
+                "teamCity": "Utah",
+                "teamName": "Jazz",
+                "score": 114
+              },
+              "homeTeam": {
+                "teamTricode": "GSW",
+                "teamCity": "Golden State",
+                "teamName": "Warriors",
+                "score": 110
+              }
+            }
+          ]
+        }
+      ]
+    }
+  }
+}
