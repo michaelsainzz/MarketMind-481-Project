@@ -14,15 +14,17 @@ from tempfile import TemporaryDirectory
 import sys
 
 from . import elo
+from .historical_balldontlie import normalize_balldontlie
 from .historical_input import (
-    Final, HistoricalInput, INPUT_VERSION, Match, ScheduleEvidence, TEAM_CODES,
-    load_inputs, normalize_nba, season_name,
+    Final, HistoricalInput, INPUT_VERSION, Match, PROVIDER_GAME_IDS, PROVIDER_INPUT_VERSION,
+    ScheduleEvidence, TEAM_CODES, load_inputs, normalize_nba, season_name,
 )
 from .models import DataError, Game, NBA_FINAL, NBA_SCHEDULED, Source, Team
 from .nba import Schedule
 
 
 DATASET_VERSION = "nba-history-dataset-v1"
+PROVIDER_DATASET_VERSION = "nba-history-dataset-v2"
 FEATURE_VERSION = "nba-pregame-features-v1"
 FORECAST_LEAD = timedelta(minutes=60)
 WINDOWS = (5, 10)
@@ -131,7 +133,7 @@ def _rolling(features: dict, missing: dict, histories: dict, target: Match) -> N
 
 def _feature_row(
     item: Final, prior: list[Final], games: dict[str, Game], snapshots: list[ScheduleEvidence],
-    publication: Source, sample_kind: str,
+    publication: Source, sample_kind: str, namespace: str,
 ) -> tuple[dict | None, str]:
     target = item.match
     cutoff = target.tipoff_utc - FORECAST_LEAD
@@ -172,15 +174,23 @@ def _feature_row(
         and cutoff - earlier.match.tipoff_utc >= elo.REPLAY_RESULT_BUFFER
     )
     if rating_history:
-        forecast = elo.predict(
-            _game(replace(target, is_neutral=neutral)),
-            Schedule(target.season, rating_history, publication), cutoff=cutoff, backtest=True,
-        )
-        home = float(forecast.home_win_probability)
+        matchup = _game(replace(target, is_neutral=neutral))
+        if namespace == PROVIDER_GAME_IDS:
+            # These finals were already validated and sorted within one season.
+            home_probability, away_probability = elo._probabilities(
+                matchup, rating_history, neutral=neutral is True,
+            )
+        else:
+            forecast = elo.predict(
+                matchup, Schedule(target.season, rating_history, publication),
+                cutoff=cutoff, backtest=True,
+            )
+            home_probability, away_probability = forecast.home_win_probability, forecast.away_win_probability
+        home = float(home_probability)
         clipped = min(1 - LOGIT_CLIP, max(LOGIT_CLIP, home))
         features.update(
             elo_home_win_probability=home,
-            elo_away_win_probability=float(forecast.away_win_probability),
+            elo_away_win_probability=float(away_probability),
             elo_home_log_odds=log(clipped / (1 - clipped)),
         )
     else:
@@ -261,7 +271,7 @@ def _render_rows(data: HistoricalInput, seasons: list[str], sample_kind: str) ->
             origin = data.sources[newest_id]
             publication = Source(origin["url"], datetime.fromisoformat(origin["observed_at"]))
             for index, item in enumerate(finals):
-                row, reason = _feature_row(item, finals[:index], games, snapshots, publication, sample_kind)
+                row, reason = _feature_row(item, finals[:index], games, snapshots, publication, sample_kind, data.namespace)
                 if row is None:
                     skipped.append({"game_id": item.match.game_id, "reason": reason})
                 else:
@@ -314,9 +324,10 @@ def build_dataset(
     artifacts = {"features.jsonl": _json_lines(features), "labels.jsonl": _json_lines(labels)}
     artifact_digests = {name: sha256(content).hexdigest() for name, content in artifacts.items()}
     coverage_status = "complete_seasons" if complete else "exploratory"
+    provider_ids = data.namespace == PROVIDER_GAME_IDS
     manifest = {
-        "dataset_schema_version": DATASET_VERSION,
-        "input_schema_version": INPUT_VERSION,
+        "dataset_schema_version": PROVIDER_DATASET_VERSION if provider_ids else DATASET_VERSION,
+        "input_schema_version": PROVIDER_INPUT_VERSION if provider_ids else INPUT_VERSION,
         "feature_version": FEATURE_VERSION,
         "elo_model_version": elo.MODEL_VERSION,
         "forecast_lead_minutes": int(FORECAST_LEAD.total_seconds() / 60),
@@ -332,6 +343,8 @@ def build_dataset(
         "missing_feature_counts": dict(Counter(key for row in features for key in row["missing"])),
         "artifacts_sha256": artifact_digests,
     }
+    if provider_ids:
+        manifest["game_id_namespace"] = data.namespace
     manifest["dataset_id"] = sha256(_json(manifest).encode("utf-8")).hexdigest()
 
     # Build the entire immutable bundle on the same filesystem then publish it
@@ -357,15 +370,19 @@ def main(argv: list[str] | None = None) -> int:
     normalize = commands.add_parser("normalize-nba", help="convert a saved NBA schedule to normalized results")
     normalize.add_argument("--input", type=Path, required=True)
     normalize.add_argument("--output", type=Path, required=True)
+    bdl = commands.add_parser("normalize-balldontlie", help="convert saved BALLDONTLIE Games pages")
+    bdl.add_argument("--capture", type=Path, required=True)
+    bdl.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
     try:
-        if args.command == "normalize-nba":
-            content = normalize_nba(args.input)
-            with args.output.open("x", encoding="utf-8") as stream:
-                stream.write(_json(content) + "\n")
-        else:
+        if args.command == "build":
             manifest = build_dataset(args.input, args.output, args.season, require_complete=args.require_complete)
             print(f"{manifest['dataset_id']} ({manifest['coverage_status']})")
+        else:
+            content = (normalize_nba(args.input) if args.command == "normalize-nba"
+                       else normalize_balldontlie(args.capture))
+            with args.output.open("x", encoding="utf-8") as stream:
+                stream.write(_json(content) + "\n")
     except (OSError, DataError) as exc:
         print(str(exc), file=sys.stderr)
         return 1

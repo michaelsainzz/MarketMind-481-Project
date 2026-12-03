@@ -17,6 +17,9 @@ from .models import DataError, NBA_FINAL, Source
 
 
 INPUT_VERSION = "nba-history-input-v1"
+PROVIDER_INPUT_VERSION = "nba-history-input-v2"
+NBA_GAME_IDS = "nba"
+PROVIDER_GAME_IDS = "balldontlie"
 NBA_TIMEZONE = ZoneInfo("America/New_York")
 # Canonical NBA franchises in ascending NBA team ID order (1610612737–66).
 TEAM_CODES = dict(enumerate((
@@ -70,6 +73,7 @@ class HistoricalInput:
     issues: list[dict]
     duplicate_counts: Counter[str]
     synthetic: bool = False
+    namespace: str = NBA_GAME_IDS
 
 
 def season_name(value: object) -> str:
@@ -98,9 +102,12 @@ def _team_id(value: object) -> int:
     return value
 
 
-def _match(record: dict) -> Match:
+def _match(record: dict, namespace: str = NBA_GAME_IDS) -> Match:
     ident = record.get("game_id")
-    if not isinstance(ident, str) or not re.fullmatch(r"002[0-9]{7}", ident):
+    if namespace == PROVIDER_GAME_IDS:
+        if not isinstance(ident, str) or not re.fullmatch(r"balldontlie:[1-9][0-9]*", ident):
+            raise DataError("game_id must be a namespaced BALLDONTLIE ID")
+    elif not isinstance(ident, str) or not re.fullmatch(r"002[0-9]{7}", ident):
         raise DataError("game_id must be a 10-digit NBA regular-season ID")
     day = _iso_date(record.get("schedule_date"))
     tipoff = _timestamp(record.get("tipoff_utc"), "tipoff_utc")
@@ -114,13 +121,13 @@ def _match(record: dict) -> Match:
         raise DataError("is_neutral must be boolean or null")
     match = Match(ident, day, tipoff, home, away, neutral)
     season_name(match.season)
-    if ident[3:5] != match.season[2:4]:
+    if namespace == NBA_GAME_IDS and ident[3:5] != match.season[2:4]:
         raise DataError("game_id season contradicts schedule_date")
     return match
 
 
-def _final(record: dict, source: Source, source_id: str) -> Final:
-    match = _match(record)
+def _final(record: dict, source: Source, source_id: str, namespace: str = NBA_GAME_IDS) -> Final:
+    match = _match(record, namespace)
     home, away = record.get("home_score"), record.get("away_score")
     if any(type(score) is not int or score <= 0 for score in (home, away)) or home == away:
         raise DataError("final scores must be distinct positive integers")
@@ -145,7 +152,7 @@ def _simultaneous_games(matches: Iterable[Match]) -> dict[tuple[int, datetime], 
     return {key: sorted(game_ids) for key, game_ids in slots.items() if len(game_ids) > 1}
 
 
-def _schedule(record: object, source: Source, source_id: str) -> ScheduleEvidence:
+def _schedule(record: object, source: Source, source_id: str, namespace: str) -> ScheduleEvidence:
     record = nba._mapping(record, "schedule")
     season = season_name(record.get("season"))
     through = _iso_date(record.get("complete_through"))
@@ -153,7 +160,7 @@ def _schedule(record: object, source: Source, source_id: str) -> ScheduleEvidenc
         raise DataError("schedule complete_through cannot follow its observation date")
     matches = {}
     for row in nba._sequence(record.get("games"), "schedule games"):
-        match = _match(nba._mapping(row, "scheduled game"))
+        match = _match(nba._mapping(row, "scheduled game"), namespace)
         if match.season != season or match.game_id in matches:
             raise DataError("schedule games must be unique and belong to its declared season")
         matches[match.game_id] = match
@@ -202,6 +209,42 @@ def _nonfinite(token: str) -> None:
     raise DataError(f"nonfinite JSON number: {token}")
 
 
+def _source_artifacts(value: object) -> list[dict]:
+    artifacts = []
+    for item in nba._sequence(value, "source artifacts"):
+        record = nba._mapping(item, "source artifact")
+        stamp = _timestamp(record.get("observed_at"), "source artifact observed_at")
+        source = Source(record.get("url"), stamp)
+        kind = record.get("kind")
+        digest = record.get("sha256")
+        if not isinstance(kind, str) or not kind.strip():
+            raise DataError("source artifact kind must be nonempty")
+        if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+            raise DataError("source artifact sha256 must use 64 lowercase hexadecimal digits")
+        artifacts.append({"kind": kind, "url": source.url, "observed_at": stamp.isoformat(), "sha256": digest})
+    return artifacts
+
+
+def _reconciliation(value: object) -> dict:
+    record = nba._mapping(value, "source reconciliation")
+    duplicates = record.get("cross_stream_duplicates")
+    if type(duplicates) is not int or duplicates < 0:
+        raise DataError("cross_stream_duplicates must be a nonnegative integer")
+    excluded = []
+    for item in nba._sequence(record.get("exclusions"), "source exclusions"):
+        entry = nba._mapping(item, "source exclusion")
+        game_id = entry.get("game_id")
+        if not isinstance(game_id, str) or not re.fullmatch(r"balldontlie:[1-9][0-9]*", game_id):
+            raise DataError("source exclusions require a namespaced BALLDONTLIE game ID")
+        url = entry.get("evidence_url")
+        if not isinstance(url, str) or not url.startswith("https://"):
+            raise DataError("source exclusion evidence_url must use HTTPS")
+        if entry.get("reason") != "nba_cup_championship":
+            raise DataError("unsupported source exclusion reason")
+        excluded.append({"game_id": game_id, "reason": entry["reason"], "evidence_url": url})
+    return {"cross_stream_duplicates": duplicates, "exclusions": excluded}
+
+
 def load_inputs(paths: list[Path]) -> HistoricalInput:
     candidates = defaultdict(list)
     rejected_ids = set()
@@ -213,10 +256,19 @@ def load_inputs(paths: list[Path]) -> HistoricalInput:
                 json.loads(raw, object_pairs_hook=_unique_object, parse_constant=_nonfinite),
                 "history input",
             )
-            if payload.get("schema_version") != INPUT_VERSION:
-                raise DataError(f"schema_version must be {INPUT_VERSION}")
+            version = payload.get("schema_version")
+            namespace = payload.get("game_id_namespace", NBA_GAME_IDS)
+            if (version, namespace) not in (
+                (INPUT_VERSION, NBA_GAME_IDS), (PROVIDER_INPUT_VERSION, PROVIDER_GAME_IDS),
+            ):
+                raise DataError("unsupported historical schema_version and game_id_namespace combination")
+            if result.sources and result.namespace != namespace:
+                raise DataError("historical game ID namespaces cannot share a dataset")
+            result.namespace = namespace
             metadata = nba._mapping(payload.get("source"), "source")
             source = Source(metadata.get("url"), _timestamp(metadata.get("observed_at"), "source.observed_at"))
+            artifacts = _source_artifacts(metadata["artifacts"]) if "artifacts" in metadata else None
+            reconciliation = _reconciliation(metadata["reconciliation"]) if "reconciliation" in metadata else None
             games = nba._sequence(payload.get("games"), "games")
             synthetic = payload.get("synthetic", False)
             if type(synthetic) is not bool:
@@ -234,10 +286,14 @@ def load_inputs(paths: list[Path]) -> HistoricalInput:
             "observed_at": source.observed_at.isoformat(),
             "rows": len(games),
         }
+        if artifacts is not None:
+            result.sources[source_id]["artifacts"] = artifacts
+        if reconciliation is not None:
+            result.sources[source_id]["reconciliation"] = reconciliation
         for row_index, entry in enumerate(games, 1):
             ident = entry.get("game_id") if isinstance(entry, dict) else None
             try:
-                row = _final(nba._mapping(entry, "final"), source, source_id)
+                row = _final(nba._mapping(entry, "final"), source, source_id, namespace)
                 candidates[row.match.game_id].append(row)
             except (DataError, TypeError) as exc:
                 result.issues.append({"kind": "invalid_final", "source_id": source_id,
@@ -246,7 +302,7 @@ def load_inputs(paths: list[Path]) -> HistoricalInput:
                     rejected_ids.add(ident)
         if payload.get("schedule") is not None:
             try:
-                result.schedules.append(_schedule(payload["schedule"], source, source_id))
+                result.schedules.append(_schedule(payload["schedule"], source, source_id, namespace))
             except (DataError, TypeError) as exc:
                 result.issues.append({"kind": "invalid_schedule", "source_id": source_id, "reason": str(exc)})
 
