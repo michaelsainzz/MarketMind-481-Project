@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from marketmind_dashboard import elo, historical as history, nba
-from marketmind_dashboard.historical_input import INPUT_VERSION
+from marketmind_dashboard.historical_input import INPUT_VERSION, TEAM_CODES
 from marketmind_dashboard.models import DataError
 
 
@@ -74,6 +74,10 @@ class HistoricalPipelineTest(unittest.TestCase):
     def test_original_fixture_produces_reproducible_exploratory_dataset(self):
         fixture = Path("docs/examples/nba-elo-backtest-2026-12-01.json")
         normalized = history.normalize_nba(fixture)
+        original = nba.load_saved_schedule(fixture)
+        self.assertTrue(normalized["source"]["url"].startswith("https://"))
+        self.assertEqual(normalized["source"]["url"], original.source.url)
+        self.assertEqual(datetime.fromisoformat(normalized["source"]["observed_at"]), original.source.observed_at)
         source = self.base / "nba.json"
         source.write_text(json.dumps(normalized), encoding="utf-8")
         first = history.build_dataset([source], self.out)
@@ -204,3 +208,83 @@ class HistoricalPipelineTest(unittest.TestCase):
         self.assertIsNone(row["features"]["venue_is_neutral"])
         self.assertIsNone(row["features"]["home_back_to_back"])
         self.assertEqual(row["missing"]["home_rest_days"], "no_archive_at_cutoff")
+
+    def test_backfilled_tipoff_does_not_change_archived_schedule_rest(self):
+        past = game(1, 0)
+        target = game(2, 2)
+        tip = datetime.fromisoformat(target["tipoff_utc"])
+        snapshot = self.schedule("before.json", tip - timedelta(hours=2),
+                                 [archive(past), archive(target)])
+        base = self.write([past, target])
+        history.build_dataset([base, snapshot], self.out)
+        at_cutoff = read_rows(self.out)[target["game_id"]]["features"]
+        self.assertEqual(at_cutoff["home_rest_days"], 1)
+
+        revised = self.write([game(1, 0, hour=1), target], basename="revised-final.json")
+        output = self.base / "reconstructed"
+        history.build_dataset([revised, snapshot], output)
+        changed_final = read_rows(output)[target["game_id"]]["features"]
+        self.assertEqual(changed_final["home_rest_days"], at_cutoff["home_rest_days"])
+        self.assertEqual(changed_final["away_back_to_back"], at_cutoff["away_back_to_back"])
+
+    def test_absent_target_is_skipped_only_when_schedule_attests_coverage(self):
+        past, target = game(1, 0), game(2, 2)
+        results = self.write([past, target])
+        observed_at = datetime.fromisoformat(target["tipoff_utc"]) - timedelta(hours=2)
+        partial = self.schedule("partial.json", observed_at, [archive(past)],
+                                complete_through=observed_at.date() - timedelta(days=1))
+        history.build_dataset([results, partial], self.out)
+        row = read_rows(self.out)[target["game_id"]]
+        self.assertEqual(row["cutoff_basis"], "reconstructed_tipoff")
+        self.assertEqual(row["missing"]["home_rest_days"], "target_missing_from_archive")
+
+        complete = self.schedule("complete.json", observed_at, [archive(past)])
+        output = self.base / "complete"
+        manifest = history.build_dataset([results, complete], output)
+        self.assertNotIn(target["game_id"], read_rows(output))
+        self.assertIn(target["game_id"], read_rows(output, "labels"))
+        self.assertEqual(manifest["skipped_targets"], [
+            {"game_id": target["game_id"], "reason": "target_absent_from_complete_archive"},
+        ])
+
+    def test_simultaneous_same_team_finals_are_quarantined_from_strict_coverage(self):
+        rows = []
+        for year_offset in (0, 1):
+            teams = list(TEAM_CODES)
+            for game_day in range(82):
+                for slot, (home, away) in enumerate(zip(teams[:15], reversed(teams[15:]))):
+                    row = game(game_day * 15 + slot + 1, game_day * 2, home=home, away=away)
+                    if year_offset:
+                        shifted = datetime.fromisoformat(row["tipoff_utc"]) + timedelta(days=365)
+                        row.update(schedule_date=shifted.date().isoformat(), tipoff_utc=shifted.isoformat(),
+                                   game_id="00226" + row["game_id"][5:])
+                    rows.append(row)
+                teams = [teams[0], teams[-1], *teams[1:-1]]
+        observed_at = BASE + timedelta(days=600)
+        source = self.write(rows, observed=observed_at)
+        valid = history.build_dataset([source], self.out, require_complete=True)
+        self.assertEqual(valid["coverage_status"], "complete_seasons")
+        self.assertTrue(all(season["usable_finals"] == 1230 for season in valid["coverage"].values()))
+
+        original, moved = rows[0], rows[15]
+        moved["schedule_date"] = original["schedule_date"]
+        moved["tipoff_utc"] = original["tipoff_utc"]
+        source = self.write(rows, observed=observed_at)
+        strict = self.base / "strict-invalid"
+        with self.assertRaisesRegex(DataError, "at least two complete seasons"):
+            history.build_dataset([source], strict, require_complete=True)
+        self.assertFalse(strict.exists())
+        exploratory = self.base / "invalid-exploratory"
+        audited = history.build_dataset([source], exploratory)
+        atl_issue = next(issue for issue in audited["issues"] if issue["team_id"] == ATL)
+        self.assertEqual(atl_issue["kind"], "simultaneous_team_games")
+        self.assertEqual(atl_issue["game_ids"], [original["game_id"], moved["game_id"]])
+        self.assertTrue(set(atl_issue["game_ids"]).isdisjoint(read_rows(exploratory, "labels")))
+        self.assertEqual(audited["coverage_status"], "exploratory")
+
+    def test_same_team_at_different_times_on_same_date_is_not_a_simultaneous_conflict(self):
+        morning = game(1, 0, hour=-5)
+        evening = game(2, 0, hour=2, away=CLE)
+        manifest = history.build_dataset([self.write([morning, evening])], self.out)
+        self.assertEqual(manifest["issues"], [])
+        self.assertEqual(set(read_rows(self.out, "labels")), {morning["game_id"], evening["game_id"]})

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta, timezone
 from hashlib import sha256
@@ -136,6 +137,14 @@ def _final(record: dict, source: Source, source_id: str) -> Final:
     return Final(match, home, away, (source_id,), source.observed_at, available, evidence_url)
 
 
+def _simultaneous_games(matches: Iterable[Match]) -> dict[tuple[int, datetime], list[str]]:
+    slots = defaultdict(list)
+    for match in matches:
+        for team_id in (match.home_team_id, match.away_team_id):
+            slots[team_id, match.tipoff_utc].append(match.game_id)
+    return {key: sorted(game_ids) for key, game_ids in slots.items() if len(game_ids) > 1}
+
+
 def _schedule(record: object, source: Source, source_id: str) -> ScheduleEvidence:
     record = nba._mapping(record, "schedule")
     season = season_name(record.get("season"))
@@ -150,6 +159,10 @@ def _schedule(record: object, source: Source, source_id: str) -> ScheduleEvidenc
         matches[match.game_id] = match
     if not matches:
         raise DataError("schedule games cannot be empty")
+    conflicts = _simultaneous_games(matches.values())
+    if conflicts:
+        ids = sorted({game_id for game_ids in conflicts.values() for game_id in game_ids})
+        raise DataError("schedule has simultaneous same-team game IDs: " + ", ".join(ids))
     return ScheduleEvidence(season, source.observed_at, through, matches, source_id)
 
 
@@ -246,6 +259,14 @@ def load_inputs(paths: list[Path]) -> HistoricalInput:
         else:
             result.finals.append(final)
             result.duplicate_counts[final.match.season] += len(rows) - 1
+    simultaneous = _simultaneous_games(item.match for item in result.finals)
+    if simultaneous:
+        invalid = set()
+        for (team_id, tipoff), game_ids in sorted(simultaneous.items()):
+            invalid.update(game_ids)
+            result.issues.append({"kind": "simultaneous_team_games", "team_id": team_id,
+                                  "tipoff_utc": tipoff.isoformat(), "game_ids": game_ids})
+        result.finals = [item for item in result.finals if item.match.game_id not in invalid]
     result.finals.sort(key=lambda final: (final.match.tipoff_utc, final.match.game_id))
     result.issues.sort(key=lambda issue: json.dumps(issue, sort_keys=True))
     result.schedules.sort(key=lambda snapshot: (snapshot.observed_at, snapshot.source_id))

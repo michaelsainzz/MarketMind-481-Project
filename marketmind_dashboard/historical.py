@@ -63,6 +63,8 @@ def _archived_schedule(
         return None, "conflicting_schedule_snapshots"
     scheduled = latest.matches.get(target.game_id)
     if scheduled is None:
+        if latest.complete_through >= target.schedule_date:
+            return None, "target_absent_from_complete_archive"
         return None, "target_missing_from_archive"
     if not _same_schedule(scheduled, target):
         return None, "target_schedule_revision"
@@ -71,7 +73,7 @@ def _archived_schedule(
 
 def _rest(
     snapshot: ScheduleEvidence | None, schedule_reason: str, target: Match,
-    team_id: int, cutoff: datetime, prior_results: list[Final],
+    team_id: int, cutoff: datetime,
 ) -> tuple[int | None, str | None]:
     if snapshot is None:
         return None, schedule_reason
@@ -82,13 +84,6 @@ def _rest(
     ]
     if snapshot.complete_through < target.schedule_date - timedelta(days=1):
         return None, "schedule_coverage_ends_before_previous_date"
-    for result in prior_results:
-        match = result.match
-        if (team_id in (match.home_team_id, match.away_team_id)
-                and match.schedule_date < target.schedule_date):
-            archived = snapshot.matches.get(match.game_id)
-            if archived is None or not _same_schedule(archived, match):
-                return None, "prior_schedule_revision_or_missing"
     if not matches:
         return None, "no_prior_scheduled_game"
     previous = max(matches, key=lambda item: item.tipoff_utc)
@@ -141,7 +136,9 @@ def _feature_row(
     target = item.match
     cutoff = target.tipoff_utc - FORECAST_LEAD
     snapshot, schedule_reason = _archived_schedule(snapshots, target, cutoff)
-    if schedule_reason in {"target_schedule_revision", "conflicting_schedule_snapshots"}:
+    if schedule_reason in {
+        "target_schedule_revision", "target_absent_from_complete_archive", "conflicting_schedule_snapshots",
+    }:
         return None, schedule_reason
     neutral = snapshot.matches[target.game_id].is_neutral if snapshot else None
     eligibility = Counter()
@@ -160,7 +157,7 @@ def _feature_row(
     if neutral is None:
         missing["venue_is_neutral"] = "archive_venue_missing" if snapshot else schedule_reason
     for side, team_id in (("home", target.home_team_id), ("away", target.away_team_id)):
-        rest, reason = _rest(snapshot, schedule_reason, target, team_id, cutoff, eligible)
+        rest, reason = _rest(snapshot, schedule_reason, target, team_id, cutoff)
         features[f"{side}_rest_days"] = rest
         features[f"{side}_back_to_back"] = (rest == 0) if rest is not None else None
         if reason:
@@ -298,7 +295,12 @@ def build_dataset(
     sample_kind = "synthetic" if data.synthetic else "historical_reconstruction"
     features, labels, coverage, skipped = _render_rows(data, requested, sample_kind)
     if not features:
-        raise DataError(f"no historical feature rows qualify ({len(data.issues)} input issues)")
+        reasons = Counter(item["reason"] for item in skipped)
+        detail = ", ".join(f"{reason}={count}" for reason, count in sorted(reasons.items()))
+        raise DataError(
+            f"no historical feature rows qualify ({len(data.issues)} input issues"
+            + (f"; {detail}" if detail else "") + ")"
+        )
     clean_finals = not any(issue["kind"] != "invalid_schedule" for issue in data.issues)
     complete = (
         not data.synthetic and len(coverage) >= 2 and clean_finals
