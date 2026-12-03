@@ -97,7 +97,7 @@ Runtime tool-calling research remains Phase 4.
 
 | Work | First deliverable | Suggested owner / state |
 | --- | --- | --- |
-| MM-901 — Data and feature audit | Verify read-only historical sources and produce a versioned source/coverage report, sample feature rows, and cutoffs. Technical enabler. | Dustin / Audit ready |
+| MM-901 — Data and feature audit | [Source and coverage audit](MM-901-SOURCES.md), [versioned feature contract](MM-901-CONTRACT.md) and historical cutoff sample. Technical enabler. | Michael (confirmed owner) / Historical source-use clearance pending |
 | MM-902 — First learned model | Reproduce a chronological experiment with the three references above and a small feature ablation. Phase 2 expands datasets and candidates after the pilot. | Michael / Blocked on MM-901 input contract |
 | MM-908 — Forecast presentation | Record the paired export and dashboard contract, then show an eligible experimental model beside Elo in a separately reviewed pilot. | Jeremy / Design may proceed; model integration depends on MM-902 |
 

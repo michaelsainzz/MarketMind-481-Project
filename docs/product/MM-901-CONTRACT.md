@@ -15,6 +15,7 @@ From the repository root with Python 3.11 or later:
 mkdir -p output
 python -m marketmind_dashboard.historical build \
   --input docs/examples/mm-901-synthetic-history.json \
+  --input docs/examples/mm-901-synthetic-schedule.json \
   --output output/mm-901-synthetic
 ```
 
@@ -37,7 +38,9 @@ Pass one or more `--input` paths to `build`. For the planned training
 handoff, select the intended seasons explicitly with repeated `--season`
 arguments and use `--require-complete`. It requires at least two complete
 seasons, every selected team at its expected game count and clean finals.
-This gate checks data coverage. Source rights and feature availability
+Duplicate and conflicting records have separate diagnostics. A team appearing
+in two different games at the same UTC tipoff is a conflict. This gate checks
+data coverage. Source rights and feature availability
 require the separate evidence in the task record and manifest.
 
 ## Normalized inputs
@@ -63,8 +66,8 @@ first availability of that final. It must follow tipoff and be at or before
 the result's capture. Keep a later archive observation as a later observation.
 
 A `schedule` object contains `season` (`YYYY-YY`), `complete_through`
-(NBA date through which the captured schedule is attested complete) and
-`games` with the same identity, date, tipoff and optional neutral flag,
+(NBA date through which the captured schedule is attested complete, at or
+before the observation's NBA date) and `games` with the same identity, date, tipoff and optional neutral flag,
 without scores. Its enclosing source observation must independently reflect
 when this schedule was captured. Keep distinct independently observed
 schedule and result files when their times differ.
@@ -74,8 +77,10 @@ schedule and result files when their times differ.
 - Every vector has a historical issuance cutoff 60 minutes before the
   target's scheduled tipoff. The latest nonconflicting applicable schedule
   observed by that cutoff can corroborate the target's game identity and
-  tipoff. A contradictory revision or conflicting equally recent snapshots
-  excludes the target. Without corroboration, record a reconstructed cutoff.
+  tipoff. A contradictory revision, conflicting equally recent snapshots or
+  missing matchup in a schedule attested complete through the target date
+  excludes the target. A partial or unavailable schedule permits a
+  reconstructed cutoff.
   Historical reconstructions never count as prospectively issued forecasts.
 - A result must be from a prior tipoff in the same season. A verified
   availability time must be at or before cutoff. With no such evidence,
@@ -100,9 +105,9 @@ schedule and result files when their times differ.
   each team's prior scheduled game, with zero corresponding to its
   `*_back_to_back` indicator. Compute these from verified schedule coverage
   available at cutoff. `venue_is_neutral` is the archived pregame flag.
-  Missing schedule coverage, prior game contradictions and unknown venue
-  result in nulls and explicit reasons. A later season summary by itself
-  does not make these features available.
+  Emit nulls with reasons where the schedule evidence does not
+  substantiate a value. Rest uses the archived schedule at issuance, so
+  outcome backfills and later revisions do not change it.
 
 ## Artifacts and MM-902 handoff
 

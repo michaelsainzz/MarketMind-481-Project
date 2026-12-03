@@ -1,6 +1,6 @@
 # MM-901 historical NBA source audit
 
-Audit date: December 3, 2026. The five source years below refer to the NBA
+The audit ran on December 3, 2026. The five source years below refer to the NBA
 season ending in that year. Technical coverage and fitness for the proposed use
 are assessed independently.
 
@@ -90,6 +90,16 @@ points, matching Eastern league dates and a UTC timestamp whose Eastern date
 is the scheduled date. It totals the retained game IDs and both teams'
 appearances by season and checks for score-only games. Check the accuracy of
 the neutral flags separately with venue evidence.
+
+For a source approved for the project, the proposed Bill Mill mapping is
+`game_date` to `schedule_date`, `start_time` to `tipoff_utc`, and the
+designated home and away `team_id` values and their joined `pts` to the
+corresponding sides and scores. Keep the original URLs and hashes of both
+tables in the acquisition evidence referenced by the normalized snapshot.
+Supply neither historical schedule snapshots nor result-publication timestamps
+from these late captures. Join separate dated evidence for those fields when
+available. The [input contract](MM-901-CONTRACT.md) accepts saved normalized
+JSON once that evidence is available.
 
 Kaggle package details came from the publisher's metadata API. [Eoin](https://www.kaggle.com/api/v1/datasets/view/eoinamoore/historical-nba-data-and-player-box-scores),
 [Wyatt](https://www.kaggle.com/api/v1/datasets/view/wyattowalsh/basketball),
