@@ -14,7 +14,7 @@ criteria. The December 8 course release remains Phase 0.
 
 | Task | Outcome | Dependencies | State |
 | --- | --- | --- | --- |
-| MM-901 | Audit historical NBA sources and coverage. Produce a versioned pregame feature sample with cutoffs | NBA-002 data contract; NBA-006 baseline | Ready for audit |
+| [MM-901](tasks/MM-901.md) | Audit NBA sources and deliver the versioned pregame data interface | NBA-002 data contract; NBA-006 baseline | Michael accountable. Five-season technical coverage verified. Offline sample and contract available. Historical handoff awaits source-use clearance |
 | MM-902 | Train and evaluate the first statistical win forecast on the same games and cutoffs as Elo | MM-901 data and feature contract; NBA-006 baseline | Blocked on audited inputs |
 | MM-908 | Keep **Elo Win Forecast** visible. Add a separate experimental forecast and paired export with model provenance | NBA-004 dashboard; NBA-006 baseline; MM-902 reviewed model for integration | Design can begin. Integration depends on model review |
 

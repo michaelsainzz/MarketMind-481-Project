@@ -159,3 +159,23 @@ or after scheduled tipoff or after an NBA observation that confirms the game
 has started. The display labels which evidence applies. In-progress scores
 stay in the scoreboard display records. Forecast and evaluation inputs
 continue to use final NBA scores only.
+
+## December 3, 2026 — Freeze the MM-901 historical reconstruction contract
+
+Michael is the accountable owner of MM-901. Target 2021–22 through
+2025–26, preserving the two-complete-season minimum and a chronological
+holdout for MM-902. Technical coverage, evidence at cutoff and permitted
+use each need their own verification.
+
+For the offline dataset, issue reconstructed cutoffs at 60 minutes before
+scheduled tipoff. Use the earlier-NBA-date and 24-hour result buffer when
+no earlier result-publication evidence exists. Keep documented availability
+for late results. Use captured pregame schedule evidence for rest and the
+target venue, with explicit missing values and reasons. Preserve the Phase 0
+Elo model ID and behavior. Separate feature rows from outcomes and pin input
+and output bytes. See the [source audit](product/MM-901-SOURCES.md) and
+[feature contract](product/MM-901-CONTRACT.md).
+
+Release the initial code and synthetic contract evidence through ordinary
+review. The full historical handoff remains pending source-use clearance.
+The feature work neither trains a model nor integrates the dashboard pilot.
