@@ -28,6 +28,7 @@ __all__ = [
     "DEFAULT_MIN_BIN_COUNT",
     "DEFAULT_N_BINS",
     "PROB_SUM_TOLERANCE",
+    "UNCERTAINTY_ASSUMPTIONS",
     "CalibrationBin",
     "CalibrationSummary",
     "CoverageReport",
@@ -39,7 +40,9 @@ __all__ = [
     "PairedUncertainty",
     "align_paired_forecasts",
     "compare_forecasts",
+    "compare_formal_experiments",
     "evaluate_forecasts",
+    "evaluate_formal_experiment",
     "outcomes_from_games",
     "validate_forecast",
     "validate_probability",
@@ -51,6 +54,20 @@ DEFAULT_N_BINS: int = 10
 DEFAULT_MIN_BIN_COUNT: int = 10
 DEFAULT_CONFIDENCE_LEVEL: float = 0.95
 DEFAULT_BOOTSTRAP_SEED: int = 481
+
+UNCERTAINTY_ASSUMPTIONS: tuple[str, ...] = (
+    "Assumes game-level paired score differences are independent and identically distributed (i.i.d.).",
+    (
+        "Analytic confidence intervals use normal z-quantiles rather than Student-t quantiles, "
+        "which understates small-sample uncertainty and ignores skewness in clipped log-loss differences."
+    ),
+    "Unweighted game-level bootstrap resampling ignores within-slate and same-day correlation.",
+    "Repeated team appearances across a season induce cross-game team-level dependence.",
+    (
+        "Overlapping prior-game histories in Elo (nba-elo-v1) and expanding/walk-forward "
+        "supervised models make effective sample size smaller than nominal n."
+    ),
+)
 
 _ZERO = Decimal(0)
 _ONE = Decimal(1)
@@ -139,7 +156,18 @@ class EvaluationReport:
 
 @dataclass(frozen=True)
 class PairedUncertainty:
-    """Paired mean difference and uncertainty intervals across shared games."""
+    """Paired mean difference and uncertainty intervals across shared games.
+
+    Limitations:
+        Intervals treat game-level score differences as i.i.d. and use normal
+        ``z``-quantiles instead of Student-``t`` quantiles (understating small-``n``
+        uncertainty and ignoring skewness in clipped log-loss differences).
+        Unweighted game-level bootstrap ignores within-slate / same-day
+        correlation, repeated team appearances across a season induce team-level
+        dependence, and overlapping prior-game histories in Elo (``nba-elo-v1``)
+        and expanding/walk-forward supervised models make effective sample size
+        smaller than nominal ``n``. See ``UNCERTAINTY_ASSUMPTIONS``.
+    """
 
     n: int
     mean_diff: float | None
@@ -151,6 +179,7 @@ class PairedUncertainty:
     bootstrap_ci_upper: float | None
     bootstrap_samples: int | None
     bootstrap_seed: int | None
+    assumptions: tuple[str, ...] = UNCERTAINTY_ASSUMPTIONS
 
 
 @dataclass(frozen=True)
@@ -177,7 +206,13 @@ class PairedAlignment:
 
 @dataclass(frozen=True)
 class PairedComparisonReport:
-    """Head-to-head and standalone comparison between two forecast models."""
+    """Head-to-head and standalone comparison between two forecast models.
+
+    ``paired_accuracy_a``, ``paired_accuracy_b``, and ``accuracy_delta`` are
+    computed strictly on the shared non-tied McNemar cohort (``mcnemar_games``),
+    whereas ``paired_a`` and ``paired_b`` report per-model summaries over all
+    ``alignment.paired_games``.
+    """
 
     alignment: PairedAlignment
     paired_a: EvaluationReport
@@ -195,6 +230,8 @@ class PairedComparisonReport:
     paired_accuracy_ties_excluded: int
     brier_uncertainty: PairedUncertainty
     log_loss_uncertainty: PairedUncertainty
+    paired_accuracy_a: float | None = None
+    paired_accuracy_b: float | None = None
 
 
 def _require_nonempty_str(value: object, field_name: str) -> str:
@@ -462,6 +499,28 @@ def _build_cohort_spec(
     )
 
 
+def _validate_cohort_tipoff_requirement(
+    cohort: _CohortSpec,
+    *,
+    require_pregame_tipoff: bool,
+    enforce_pregame_cutoff: bool,
+) -> None:
+    if not require_pregame_tipoff:
+        return
+    if not enforce_pregame_cutoff:
+        raise DataError("require_pregame_tipoff=True requires enforce_pregame_cutoff=True")
+    if not cohort.defined:
+        raise DataError("require_pregame_tipoff=True requires expected_games with Game objects")
+    if not cohort.expected_ids:
+        raise DataError("require_pregame_tipoff=True requires a non-empty expected_games cohort")
+    missing_tipoffs = [gid for gid in cohort.expected_ids if gid not in cohort.game_objects]
+    if missing_tipoffs:
+        raise DataError(
+            "require_pregame_tipoff=True requires Game objects with verified tipoffs for all expected_games; "
+            f"missing Game for {missing_tipoffs[0]!r}"
+        )
+
+
 @dataclass(frozen=True)
 class _SubmittedItem:
     item: object
@@ -496,6 +555,8 @@ def _validate_and_resolve_cohort(
     strict: bool,
     require_resolved: bool,
     enforce_pregame_cutoff: bool,
+    require_pregame_tipoff: bool = False,
+    allow_mixed_versions: bool = False,
 ) -> tuple[CoverageReport, dict[str, Forecast]]:
     if isinstance(forecasts, (str, bytes, bytearray)):
         raise DataError("forecasts must be a mapping or iterable, not str/bytes")
@@ -623,6 +684,8 @@ def _validate_and_resolve_cohort(
             continue
 
         game = cohort.game_objects.get(gid)
+        if require_pregame_tipoff and game is None:
+            raise DataError(f"missing Game tipoff metadata for {gid!r}")
         if enforce_pregame_cutoff and game is not None and forecast.cutoff >= game.tipoff:
             invalid_predictions += 1
             record_exclusion(
@@ -636,6 +699,14 @@ def _validate_and_resolve_cohort(
         valid_forecasts[gid] = forecast
 
     valid_predictions = len(valid_forecasts)
+    if not allow_mixed_versions:
+        valid_versions = sorted({f.model_version for f in valid_forecasts.values()})
+        if len(valid_versions) > 1:
+            raise DataError(
+                f"mixed model_version values in single-model evaluation: {valid_versions!r}; "
+                "set allow_mixed_versions=True to combine versions"
+            )
+
     evaluated_forecasts: dict[str, Forecast] = {}
     unresolved_outcomes = 0
     invalid_outcomes = 0
@@ -867,6 +938,8 @@ def evaluate_forecasts(
     strict: bool = False,
     require_resolved: bool | None = None,
     enforce_pregame_cutoff: bool = True,
+    require_pregame_tipoff: bool = False,
+    allow_mixed_versions: bool = False,
 ) -> EvaluationReport:
     """Validate and score a forecast set against resolved NBA outcomes."""
     eps_value = _validate_eps(eps)
@@ -877,8 +950,15 @@ def evaluate_forecasts(
         strict_value if require_resolved is None else _require_bool(require_resolved, "require_resolved")
     )
     enforce_cutoff = _require_bool(enforce_pregame_cutoff, "enforce_pregame_cutoff")
+    require_tipoff = _require_bool(require_pregame_tipoff, "require_pregame_tipoff")
+    mixed_versions_allowed = _require_bool(allow_mixed_versions, "allow_mixed_versions")
     outcomes_map = _validate_outcomes_contract(outcomes)
     cohort = _build_cohort_spec(expected_games, forecast_teams)
+    _validate_cohort_tipoff_requirement(
+        cohort,
+        require_pregame_tipoff=require_tipoff,
+        enforce_pregame_cutoff=enforce_cutoff,
+    )
 
     coverage, evaluated = _validate_and_resolve_cohort(
         forecasts,
@@ -887,6 +967,8 @@ def evaluate_forecasts(
         strict=strict_value,
         require_resolved=resolved_required,
         enforce_pregame_cutoff=enforce_cutoff,
+        require_pregame_tipoff=require_tipoff,
+        allow_mixed_versions=mixed_versions_allowed,
     )
     return _score_evaluated_forecasts(
         evaluated,
@@ -895,6 +977,33 @@ def evaluate_forecasts(
         eps=eps_value,
         n_bins=n_bins_value,
         min_bin_count=min_bin_value,
+    )
+
+
+def evaluate_formal_experiment(
+    forecasts: Mapping[str, Forecast | Mapping[str, object] | None] | Iterable[Forecast | Mapping[str, object] | None],
+    outcomes: Mapping[str, Outcome],
+    *,
+    expected_games: Iterable[Game] | Mapping[str, Game],
+    forecast_teams: Mapping[str, tuple[str, str]] | None = None,
+    eps: float = DEFAULT_LOG_LOSS_EPS,
+    n_bins: int = DEFAULT_N_BINS,
+    min_bin_count: int = DEFAULT_MIN_BIN_COUNT,
+) -> EvaluationReport:
+    """Evaluate a formal MM-902 experiment with strict cohort, tipoff, cutoff, and version gates."""
+    return evaluate_forecasts(
+        forecasts,
+        outcomes,
+        expected_games=expected_games,
+        forecast_teams=forecast_teams,
+        eps=eps,
+        n_bins=n_bins,
+        min_bin_count=min_bin_count,
+        strict=True,
+        require_resolved=True,
+        enforce_pregame_cutoff=True,
+        require_pregame_tipoff=True,
+        allow_mixed_versions=False,
     )
 
 
@@ -907,6 +1016,8 @@ def _align_internal(
     strict: bool,
     require_resolved: bool,
     enforce_pregame_cutoff: bool,
+    require_pregame_tipoff: bool = False,
+    allow_mixed_versions: bool = False,
 ) -> tuple[PairedAlignment, dict[str, Forecast], dict[str, Forecast]]:
     coverage_a, evaluated_a = _validate_and_resolve_cohort(
         forecasts_a,
@@ -915,6 +1026,8 @@ def _align_internal(
         strict=strict,
         require_resolved=require_resolved,
         enforce_pregame_cutoff=enforce_pregame_cutoff,
+        require_pregame_tipoff=require_pregame_tipoff,
+        allow_mixed_versions=allow_mixed_versions,
     )
     coverage_b, evaluated_b = _validate_and_resolve_cohort(
         forecasts_b,
@@ -923,6 +1036,8 @@ def _align_internal(
         strict=strict,
         require_resolved=require_resolved,
         enforce_pregame_cutoff=enforce_pregame_cutoff,
+        require_pregame_tipoff=require_pregame_tipoff,
+        allow_mixed_versions=allow_mixed_versions,
     )
 
     keys_a = set(evaluated_a)
@@ -1003,6 +1118,8 @@ def align_paired_forecasts(
     strict: bool = False,
     require_resolved: bool | None = None,
     enforce_pregame_cutoff: bool = True,
+    require_pregame_tipoff: bool = False,
+    allow_mixed_versions: bool = False,
 ) -> PairedAlignment:
     """Align two forecast sets on common resolved games with matching cutoffs."""
     strict_value = _require_bool(strict, "strict")
@@ -1010,8 +1127,15 @@ def align_paired_forecasts(
         strict_value if require_resolved is None else _require_bool(require_resolved, "require_resolved")
     )
     enforce_cutoff = _require_bool(enforce_pregame_cutoff, "enforce_pregame_cutoff")
+    require_tipoff = _require_bool(require_pregame_tipoff, "require_pregame_tipoff")
+    mixed_versions_allowed = _require_bool(allow_mixed_versions, "allow_mixed_versions")
     outcomes_map = _validate_outcomes_contract(outcomes)
     cohort = _build_cohort_spec(expected_games, forecast_teams)
+    _validate_cohort_tipoff_requirement(
+        cohort,
+        require_pregame_tipoff=require_tipoff,
+        enforce_pregame_cutoff=enforce_cutoff,
+    )
     alignment, _, _ = _align_internal(
         forecasts_a,
         forecasts_b,
@@ -1020,6 +1144,8 @@ def align_paired_forecasts(
         strict=strict_value,
         require_resolved=resolved_required,
         enforce_pregame_cutoff=enforce_cutoff,
+        require_pregame_tipoff=require_tipoff,
+        allow_mixed_versions=mixed_versions_allowed,
     )
     return alignment
 
@@ -1041,6 +1167,16 @@ def _paired_uncertainty(
     bootstrap_samples: int | None,
     bootstrap_seed: int,
 ) -> PairedUncertainty:
+    """Compute paired mean difference, normal-z CI, and optional game-level bootstrap CI.
+
+    Limitations:
+        Treats game-level differences as i.i.d., uses normal ``z``-quantiles
+        instead of Student-``t`` (understating small-``n`` uncertainty and
+        ignoring skewness in clipped log-loss differences), and uses an
+        unweighted game-level bootstrap that ignores within-slate / same-day
+        correlation, repeated team appearances, and overlapping prior-game
+        histories in Elo (``nba-elo-v1``) or expanding/walk-forward models.
+    """
     n = len(diffs)
     used_seed = bootstrap_seed if bootstrap_samples is not None else None
 
@@ -1056,6 +1192,7 @@ def _paired_uncertainty(
             bootstrap_ci_upper=None,
             bootstrap_samples=bootstrap_samples,
             bootstrap_seed=used_seed,
+            assumptions=UNCERTAINTY_ASSUMPTIONS,
         )
 
     mean_diff = math.fsum(diffs) / n
@@ -1071,6 +1208,7 @@ def _paired_uncertainty(
             bootstrap_ci_upper=None,
             bootstrap_samples=bootstrap_samples,
             bootstrap_seed=used_seed,
+            assumptions=UNCERTAINTY_ASSUMPTIONS,
         )
 
     se = statistics.stdev(diffs) / math.sqrt(n)
@@ -1100,6 +1238,7 @@ def _paired_uncertainty(
         bootstrap_ci_upper=boot_upper,
         bootstrap_samples=bootstrap_samples,
         bootstrap_seed=used_seed,
+        assumptions=UNCERTAINTY_ASSUMPTIONS,
     )
 
 
@@ -1156,8 +1295,26 @@ def compare_forecasts(
     strict: bool = False,
     require_resolved: bool | None = None,
     enforce_pregame_cutoff: bool = True,
+    require_pregame_tipoff: bool = False,
+    allow_mixed_versions: bool = False,
 ) -> PairedComparisonReport:
-    """Compare two forecast models head-to-head on aligned games and standalone."""
+    """Compare two forecast models head-to-head on aligned games and standalone.
+
+    Notes:
+        ``paired_accuracy_a``, ``paired_accuracy_b``, and ``accuracy_delta`` are
+        computed strictly over the identical non-tied McNemar cohort where
+        neither model predicts ``0.5`` (``mcnemar_games``).
+
+    Limitations:
+        Uncertainty intervals assume i.i.d. game-level score differences and
+        use normal ``z``-quantiles instead of Student-``t`` (understating
+        small-``n`` uncertainty and ignoring skewness in clipped log-loss
+        differences). Unweighted game-level bootstrap ignores within-slate /
+        same-day correlation, repeated team appearances induce team-level
+        dependence, and overlapping histories in Elo (``nba-elo-v1``) or
+        expanding/walk-forward supervised models make effective sample size
+        smaller than nominal ``n``. See ``UNCERTAINTY_ASSUMPTIONS``.
+    """
     eps_value = _validate_eps(eps)
     n_bins_value = _require_int(n_bins, "n_bins", minimum=1)
     min_bin_value = _require_int(min_bin_count, "min_bin_count", minimum=1)
@@ -1173,8 +1330,15 @@ def compare_forecasts(
         strict_value if require_resolved is None else _require_bool(require_resolved, "require_resolved")
     )
     enforce_cutoff = _require_bool(enforce_pregame_cutoff, "enforce_pregame_cutoff")
+    require_tipoff = _require_bool(require_pregame_tipoff, "require_pregame_tipoff")
+    mixed_versions_allowed = _require_bool(allow_mixed_versions, "allow_mixed_versions")
     outcomes_map = _validate_outcomes_contract(outcomes)
     cohort = _build_cohort_spec(expected_games, forecast_teams)
+    _validate_cohort_tipoff_requirement(
+        cohort,
+        require_pregame_tipoff=require_tipoff,
+        enforce_pregame_cutoff=enforce_cutoff,
+    )
 
     alignment, evaluated_a, evaluated_b = _align_internal(
         forecasts_a,
@@ -1184,6 +1348,8 @@ def compare_forecasts(
         strict=strict_value,
         require_resolved=resolved_required,
         enforce_pregame_cutoff=enforce_cutoff,
+        require_pregame_tipoff=require_tipoff,
+        allow_mixed_versions=mixed_versions_allowed,
     )
 
     standalone_a = _score_evaluated_forecasts(
@@ -1233,11 +1399,6 @@ def compare_forecasts(
         if paired_a.log_loss is not None and paired_b.log_loss is not None
         else None
     )
-    accuracy_delta = (
-        paired_b.accuracy - paired_a.accuracy
-        if paired_a.accuracy is not None and paired_b.accuracy is not None
-        else None
-    )
 
     both_correct = 0
     both_wrong = 0
@@ -1282,6 +1443,15 @@ def compare_forecasts(
             b_only_correct += 1
 
     mcnemar_games = both_correct + both_wrong + a_only_correct + b_only_correct
+    if mcnemar_games > 0:
+        paired_accuracy_a: float | None = (both_correct + a_only_correct) / mcnemar_games
+        paired_accuracy_b: float | None = (both_correct + b_only_correct) / mcnemar_games
+        accuracy_delta: float | None = paired_accuracy_b - paired_accuracy_a
+    else:
+        paired_accuracy_a = None
+        paired_accuracy_b = None
+        accuracy_delta = None
+
     brier_uncertainty = _paired_uncertainty(
         brier_diffs,
         confidence_level=conf_value,
@@ -1312,4 +1482,52 @@ def compare_forecasts(
         paired_accuracy_ties_excluded=paired_accuracy_ties_excluded,
         brier_uncertainty=brier_uncertainty,
         log_loss_uncertainty=log_loss_uncertainty,
+        paired_accuracy_a=paired_accuracy_a,
+        paired_accuracy_b=paired_accuracy_b,
+    )
+
+
+def compare_formal_experiments(
+    forecasts_a: Mapping[str, Forecast | Mapping[str, object] | None] | Iterable[Forecast | Mapping[str, object] | None],
+    forecasts_b: Mapping[str, Forecast | Mapping[str, object] | None] | Iterable[Forecast | Mapping[str, object] | None],
+    outcomes: Mapping[str, Outcome],
+    *,
+    expected_games: Iterable[Game] | Mapping[str, Game],
+    forecast_teams: Mapping[str, tuple[str, str]] | None = None,
+    eps: float = DEFAULT_LOG_LOSS_EPS,
+    n_bins: int = DEFAULT_N_BINS,
+    min_bin_count: int = DEFAULT_MIN_BIN_COUNT,
+    confidence_level: float = DEFAULT_CONFIDENCE_LEVEL,
+    bootstrap_samples: int | None = None,
+    bootstrap_seed: int = DEFAULT_BOOTSTRAP_SEED,
+) -> PairedComparisonReport:
+    """Compare two models in a formal MM-902 experiment with strict alignment and tipoff gates.
+
+    Limitations:
+        Uncertainty intervals assume i.i.d. game-level score differences and
+        use normal ``z``-quantiles instead of Student-``t`` (understating
+        small-``n`` uncertainty and ignoring skewness in clipped log-loss
+        differences). Unweighted game-level bootstrap ignores within-slate /
+        same-day correlation, repeated team appearances induce team-level
+        dependence, and overlapping histories in Elo (``nba-elo-v1``) or
+        expanding/walk-forward supervised models make effective sample size
+        smaller than nominal ``n``. See ``UNCERTAINTY_ASSUMPTIONS``.
+    """
+    return compare_forecasts(
+        forecasts_a,
+        forecasts_b,
+        outcomes,
+        expected_games=expected_games,
+        forecast_teams=forecast_teams,
+        eps=eps,
+        n_bins=n_bins,
+        min_bin_count=min_bin_count,
+        confidence_level=confidence_level,
+        bootstrap_samples=bootstrap_samples,
+        bootstrap_seed=bootstrap_seed,
+        strict=True,
+        require_resolved=True,
+        enforce_pregame_cutoff=True,
+        require_pregame_tipoff=True,
+        allow_mixed_versions=False,
     )
