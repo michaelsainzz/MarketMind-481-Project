@@ -336,7 +336,7 @@ class DashboardComparisonTest(unittest.TestCase):
         with (patch.object(live, "load_live_slate", lambda **_: slate),
               patch.object(live, "utc_now", lambda: clock)):
             app = AppTest.from_file(str(APP), default_timeout=20).run()
-            app.radio[0].set_value("Live today").run()
+            app.sidebar.radio[0].set_value("Live today").run()
         self.assertFalse(app.exception)
         return app
 
@@ -394,7 +394,7 @@ class DashboardComparisonTest(unittest.TestCase):
               patch.object(live, "utc_now", lambda: TIPOFF - timedelta(seconds=40))):
             app = AppTest.from_file(str(APP), default_timeout=20).run()
             with patch.object(live, "utc_now", lambda: next(reads)):
-                app.radio[0].set_value("Live today").run()
+                app.sidebar.radio[0].set_value("Live today").run()
         self.assertFalse(app.exception)
         table = self.comparison(app)  # the render's single read was pregame: edges, no tipoff warning
         self.assertEqual(list(table["Elo gross edge"]), ["−12.0 pp", "+10.0 pp"])

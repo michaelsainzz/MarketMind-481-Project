@@ -71,7 +71,7 @@ class LiveDashboardTest(unittest.TestCase):
     def open_live(self, loader):
         with patch.object(live, "load_live_slate", loader):
             app = AppTest.from_file(str(APP), default_timeout=10).run()
-            app.radio[0].set_value("Live today").run()
+            app.sidebar.radio[0].set_value("Live today").run()
         return app
 
     def test_cached_matchup_stops_being_pregame_at_tipoff(self):
@@ -84,7 +84,7 @@ class LiveDashboardTest(unittest.TestCase):
 
         with patch.object(live, "load_live_slate", counted):
             app = AppTest.from_file(str(APP), default_timeout=10).run()
-            app.radio[0].set_value("Live today").run()
+            app.sidebar.radio[0].set_value("Live today").run()
             self.assertEqual({m.label: m.value for m in app.metric}, {
                 "Indiana Pacers · model": "40%", "Cleveland Cavaliers · model": "60%",
                 "Indiana Pacers": "47¢", "Cleveland Cavaliers": "55¢"})
@@ -110,7 +110,7 @@ class LiveDashboardTest(unittest.TestCase):
     def test_live_mode_shows_gated_asks_and_unavailable_markets(self):
         with patch.object(live, "load_live_slate", fake_slate):
             app = AppTest.from_file(str(APP), default_timeout=10).run()
-            app.radio[0].set_value("Live today").run()
+            app.sidebar.radio[0].set_value("Live today").run()
             self.assertFalse(app.exception)
             self.assertTrue(any("Live · NBA Dec 01, 2026" in item.value for item in app.markdown))
             self.assertEqual(app.selectbox[0].options,
@@ -133,7 +133,7 @@ class LiveDashboardTest(unittest.TestCase):
             patch.object(live, "utc_now", lambda: TIPOFF + timedelta(seconds=40)),
         ):
             app = AppTest.from_file(str(APP)).run()
-            app.radio[0].set_value("Live today").run()
+            app.sidebar.radio[0].set_value("Live today").run()
             self.assertFalse(app.exception)
             self.assertIn("No pregame market comparison", app.warning[0].value)
             self.assertTrue(any("at or after scheduled tipoff" in c.value for c in app.caption))
@@ -177,7 +177,7 @@ class LiveDashboardTest(unittest.TestCase):
         self.assertIn("Live NBA data is unavailable", app.error[0].value)
 
         default = AppTest.from_file(str(APP), default_timeout=10).run()
-        self.assertEqual(default.radio[0].value, "Replay")
+        self.assertEqual(default.sidebar.radio[0].value, "Replay")
         self.assertTrue(any("Replay · Dec 01, 2026" in item.value for item in default.markdown))
 
 

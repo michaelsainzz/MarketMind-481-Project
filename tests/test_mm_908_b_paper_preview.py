@@ -232,14 +232,15 @@ class DashboardPreviewTest(unittest.TestCase):
         app = AppTest.from_file(str(APP), default_timeout=20).run()
         self.assertFalse(app.exception)
         headers = [h.value for h in app.header]
-        self.assertLess(headers.index("Kalshi prices"), headers.index("Paper budget preview"))
-        self.assertLess(headers.index("Paper budget preview"), headers.index("Compare forecasts with Kalshi"))
+        self.assertEqual(headers[-1], "Compare forecasts with Kalshi")  # MM-909 header order unchanged
+        self.assertNotIn("Paper budget preview", headers)
+        self.assertIn("Paper budget preview", [h.value for h in app.subheader])
         self.assertEqual(self.contracts(app), ["212", "181"])  # IND at its own 47¢, CLE at 55¢
         _, text = self.cards(app)
-        for figure in ("**Amount at risk** (before fees) · $99.55", "Payout if they win: **$181.00**",
-                       "Profit if they win: **+$81.45**", "Payout if they lose: **$0.00**",
-                       "Loss if they lose: **−$99.55**", "**Cash left unspent** · $0.45",
-                       "**Amount at risk** (before fees) · $99.64", "Profit if they win: **+$112.36**"):
+        for figure in ("**Amount at risk** (before fees) · $99.55", "Payout if they win · **$181.00**",
+                       "Profit if they win · **+$81.45**", "Payout if they lose · **$0.00**",
+                       "Loss if they lose · **−$99.55**", "**Cash left unspent** · $0.45",
+                       "**Amount at risk** (before fees) · $99.64", "Profit if they win · **+$112.36**"):
             self.assertIn(figure, text)
         markdown = " ".join(m.value for m in app.markdown)
         self.assertIn("break even before fees: **55%**", markdown)
@@ -284,7 +285,7 @@ class DashboardPreviewTest(unittest.TestCase):
             item.start()
             self.addCleanup(item.stop)
         app = AppTest.from_file(str(APP), default_timeout=20).run()
-        app.radio[0].set_value("Live today").run()
+        app.sidebar.radio[0].set_value("Live today").run()
         self.assertFalse(app.exception)
         return app
 
@@ -294,7 +295,7 @@ class DashboardPreviewTest(unittest.TestCase):
         with (patch.object(live, "load_live_slate", lambda **_: slate),
               patch.object(live, "utc_now", lambda: clock["now"])):
             app = AppTest.from_file(str(APP), default_timeout=20).run()
-            app.radio[0].set_value("Live today").run()
+            app.sidebar.radio[0].set_value("Live today").run()
             self.assertEqual(self.contracts(app), ["212", "181"])
             self.selection(app).set_value("CLE").run()
             clock["now"] = TIPOFF
@@ -328,7 +329,7 @@ class DashboardPreviewTest(unittest.TestCase):
         with (patch.object(live, "load_live_slate", lambda **_: slate),
               patch.object(live, "utc_now", lambda: clock["now"])):
             app = AppTest.from_file(str(APP), default_timeout=20).run()
-            app.radio[0].set_value("Live today").run()
+            app.sidebar.radio[0].set_value("Live today").run()
             real, other = app.selectbox[0].options
             self.selection(app).set_value("CLE").run()
             self.assertEqual(self.selection(app).value, "CLE")
@@ -353,7 +354,7 @@ class DashboardPreviewTest(unittest.TestCase):
         with (patch.object(live, "load_live_slate", lambda **_: slate),
               patch.object(live, "utc_now", lambda: seen + timedelta(seconds=10))):
             app = AppTest.from_file(str(APP), default_timeout=20).run()
-            app.radio[0].set_value("Live today").run()
+            app.sidebar.radio[0].set_value("Live today").run()
             first, second = app.selectbox[0].options
             self.selection(app).set_value("CLE").run()
             app.selectbox[0].set_value(second).run()
@@ -368,7 +369,7 @@ class DashboardPreviewTest(unittest.TestCase):
         with (patch.object(live, "load_live_slate", lambda **_: slates["current"]),
               patch.object(live, "utc_now", lambda: seen + timedelta(seconds=10))):
             app = AppTest.from_file(str(APP), default_timeout=20).run()
-            app.radio[0].set_value("Live today").run()
+            app.sidebar.radio[0].set_value("Live today").run()
             self.selection(app).set_value("IND").run()
             slates["current"] = closed  # IND ask withdrawn; CLE still eligible
             next(b for b in app.button if b.label == "Refresh live data").click().run()

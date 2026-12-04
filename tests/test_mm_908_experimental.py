@@ -277,7 +277,7 @@ class DashboardPilotTest(unittest.TestCase):
               patch.dict(os.environ, {experimental.ARTIFACT_ENV: str(self.path)}),
               patch.object(live, "load_live_slate", slate)):
             app = AppTest.from_file(str(APP), default_timeout=20).run()
-            app.radio[0].set_value("Live today").run()
+            app.sidebar.radio[0].set_value("Live today").run()
             self.assertFalse(app.exception)
             labels = {m.label for m in app.metric}
             self.assertIn("Cleveland Cavaliers · experimental", labels)

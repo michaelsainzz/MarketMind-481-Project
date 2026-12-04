@@ -8,7 +8,9 @@ from zoneinfo import ZoneInfo
 
 import streamlit as st
 
-from marketmind_dashboard import experimental, kalshi, live, market_comparison as mc, paper_preview as pp, replay
+from marketmind_dashboard import (
+    experimental, kalshi, live, market_comparison as mc, paper_preview as pp, presentation, replay,
+)
 from marketmind_dashboard.matching import current_quotes
 from marketmind_dashboard.models import DataError, Forecast, Game, MarketEvent, Matchup, MatchState, Quote
 from marketmind_dashboard.nba import Schedule, ScoreboardScore, fetch_schedule
@@ -124,6 +126,7 @@ def render_matchup(
     now = live.utc_now()  # one clock read per render: the pregame gate and comparison share it
     started = not is_replay and (not game.is_scheduled or now >= game.tipoff)
     pregame = is_replay or (matchup.state is MatchState.MATCHED and not started)
+    st.html(header_html(matchup, pilot[0], started=started))
 
     if not is_replay and not game.is_scheduled:
         st.header("NBA score")
@@ -136,70 +139,75 @@ def render_matchup(
         if score is not None and game.source:
             st.caption(f"Score observed · {eastern_time(game.source.observed_at)}")
 
-    st.header("Elo Win Forecast")
-    forecast = matchup.forecast
-    if started:
-        st.info("The pregame forecast is no longer shown because the game has started.")
-    elif forecast is None:
-        reason = matchup.forecast_issue or "No eligible NBA final-score forecast is available."
-        st.info(f"Forecast unavailable. {reason}")
-    else:
+    elo_panel, experimental_panel, market_panel = st.columns(3, gap="medium")
+    with elo_panel.container(border=True, key="mm-elo"):
+        st.header("Elo Win Forecast")
+        forecast = matchup.forecast
+        if started:
+            st.info("The pregame forecast is no longer shown because the game has started.")
+        elif forecast is None:
+            reason = matchup.forecast_issue or "No eligible NBA final-score forecast is available."
+            st.info(f"Forecast unavailable. {reason}")
+        else:
+            if is_replay:
+                st.caption("Historical Elo backtest · reconstructed using a later NBA schedule capture.")
+            for column, team, probability in zip(
+                st.columns(2), (game.away, game.home),
+                (forecast.away_win_probability, forecast.home_win_probability),
+            ):
+                column.metric(f"{team.label} · model", probability_text(probability))
+            st.caption(favorite_caption(game, forecast))
+            st.caption(f"{forecast.model_version} · data cutoff {eastern_time(forecast.cutoff)}")
+
+    with experimental_panel.container(border=True, key="mm-experimental"):
+        render_experimental(game, *pilot, started=started, is_replay=is_replay)
+
+    market_box = market_panel.container(border=True, key="mm-market")
+    with market_box:
+        st.header("Kalshi prices")
         if is_replay:
-            st.caption("Historical Elo backtest · reconstructed using a later NBA schedule capture.")
-        for column, team, probability in zip(
-            st.columns(2), (game.away, game.home),
-            (forecast.away_win_probability, forecast.home_win_probability),
-        ):
-            column.metric(f"{team.label} · model", probability_text(probability))
-        st.caption(favorite_caption(game, forecast))
-        st.caption(f"{forecast.model_version} · data cutoff {eastern_time(forecast.cutoff)}")
+            st.caption("Historical YES asks captured before tipoff, in cents per contract.")
+        else:
+            st.caption("YES asks in cents per contract.")
+            if matchup.state is MatchState.MATCHED and started:
+                st.warning(f"No pregame market comparison: NBA tipoff at {eastern_time(game.tipoff)} "
+                           "has passed since these prices were read.")
+            elif matchup.state is not MatchState.MATCHED:
+                st.warning(f"No pregame market comparison: {matchup.detail}")
+        if note:
+            st.caption(note)
 
-    render_experimental(game, *pilot, started=started, is_replay=is_replay)
-
-    st.header("Kalshi prices")
-    if is_replay:
-        st.caption("Historical YES asks captured before tipoff, in cents per contract.")
-    else:
-        st.caption("YES asks in cents per contract.")
-        if matchup.state is MatchState.MATCHED and started:
-            st.warning(f"No pregame market comparison: NBA tipoff at {eastern_time(game.tipoff)} "
-                       "has passed since these prices were read.")
-        elif matchup.state is not MatchState.MATCHED:
-            st.warning(f"No pregame market comparison: {matchup.detail}")
-    if note:
-        st.caption(note)
-
-    in_game: Mapping[str, Quote] = {}
-    if started and event:
-        candidates = current_quotes(game, event)
-        quote_time = event.source.observed_at
-        after_tipoff = quote_time >= game.tipoff
-        after_status = (
-            not game.is_scheduled and game.source is not None
-            and quote_time >= game.source.observed_at
-        )
-        if candidates and (after_tipoff or after_status):
-            in_game = candidates
-            st.subheader("Current Kalshi YES prices")
-            if after_tipoff:
-                st.caption("Asks observed at or after scheduled tipoff.")
-            else:
-                st.caption("Asks observed after the NBA reported the game had started.")
-            st.caption("Displayed separately from the pregame comparison and evaluation.")
-        elif candidates:
-            st.caption("The saved asks predate the confirmed start. Waiting for a fresh market update.")
-    shown = matchup.quotes if pregame else in_game
-    for column, team in zip(st.columns(2), (game.away, game.home)):
-        quote = shown.get(team.code)
-        with column:
-            st.metric(team.label, ask_text(quote))
-            if quote:
-                st.markdown(f"[{quote.ticker}]({kalshi.market_url(quote.ticker)})")
+        in_game: Mapping[str, Quote] = {}
+        if started and event:
+            candidates = current_quotes(game, event)
+            quote_time = event.source.observed_at
+            after_tipoff = quote_time >= game.tipoff
+            after_status = (
+                not game.is_scheduled and game.source is not None
+                and quote_time >= game.source.observed_at
+            )
+            if candidates and (after_tipoff or after_status):
+                in_game = candidates
+                st.subheader("Current Kalshi YES prices")
+                if after_tipoff:
+                    st.caption("Asks observed at or after scheduled tipoff.")
+                else:
+                    st.caption("Asks observed after the NBA reported the game had started.")
+                st.caption("Displayed separately from the pregame comparison and evaluation.")
+            elif candidates:
+                st.caption("The saved asks predate the confirmed start. Waiting for a fresh market update.")
+        shown = matchup.quotes if pregame else in_game
+        for column, team in zip(st.columns(2), (game.away, game.home)):
+            quote = shown.get(team.code)
+            with column:
+                st.metric(team.label, ask_text(quote))
+                if quote:
+                    st.markdown(f"[{quote.ticker}]({kalshi.market_url(quote.ticker)})")
 
     market_source = (matchup.event.source if pregame and matchup.market_available and matchup.event
                      else event.source if in_game and event else None)
     if market_source:
-        st.caption(f"Kalshi observation · {eastern_time(market_source.observed_at)}")
+        market_box.caption(f"Kalshi observation · {eastern_time(market_source.observed_at)}")
 
     comparison, decision_issue = (None, None) if started else comparison_for(
         matchup, pilot, is_replay=is_replay, now=now, decision=decision)
@@ -218,6 +226,23 @@ def render_matchup(
         if market_source:
             st.link_button("View Kalshi event data", market_source.url)
             st.caption(f"Kalshi observation · {eastern_time(market_source.observed_at)}")
+
+
+def header_html(
+    matchup: Matchup,
+    result: experimental.ExperimentalForecast | None,
+    *,
+    started: bool,
+) -> str:
+    """MM-909 matchup header. Forecasts are passed only while the pregame gate is open."""
+    if started:
+        return presentation.matchup_header(
+            matchup.game, None, note="Pregame forecasts are withheld because the game has started.")
+    if matchup.forecast is None:
+        return presentation.matchup_header(
+            matchup.game, None, note="No Elo forecast is available for this matchup.")
+    return presentation.matchup_header(
+        matchup.game, matchup.forecast, result.forecast if result is not None else None)
 
 
 def age_text(age) -> str:
@@ -278,7 +303,7 @@ def probability_or_unavailable(value) -> str:
 
 def render_paper_preview(game: Game, comparison: mc.Comparison | None, *, started: bool) -> None:
     """MM-908-B: one hypothetical budget at each team's own ask. Read-only; nothing is saved."""
-    st.header("Paper budget preview")
+    st.subheader("Paper budget preview")  # below the MM-909 panels; not an st.header (order stays fixed)
     eligible = {} if started or comparison is None else eligible_quotes(comparison)
     # Start on Neither, and clear the selection on a matchup change or eligibility loss,
     # before any early return so a withdrawn or empty preview also clears it.
@@ -298,7 +323,8 @@ def render_paper_preview(game: Game, comparison: mc.Comparison | None, *, starte
 
     st.caption("Illustrates committing one budget to either team's YES contract at its observed ask. "
                "The two cards are alternatives, not a combined spend. Nothing is saved, reserved or ordered.")
-    text = st.text_input("Paper budget (USD)", value=pp.DEFAULT_BUDGET, key="paper_budget")
+    budget_column, _ = st.columns([1, 2])
+    text = budget_column.text_input("Paper budget (USD)", value=pp.DEFAULT_BUDGET, key="paper_budget")
     try:
         budget = pp.parse_budget(text)
     except pp.BudgetError as error:
@@ -309,10 +335,10 @@ def render_paper_preview(game: Game, comparison: mc.Comparison | None, *, starte
                         help="Highlights one card for comparison. Selecting has no other effect.")
 
     rows = {row.team.code: row for row in comparison.rows}
-    for column, team in zip(st.columns(2), (game.away, game.home)):
-        with column, st.container(border=True):
+    for column, team in zip(st.columns(2, gap="medium"), (game.away, game.home)):
+        with column, st.container(border=True, key=f"mm-paper-{team.code.lower()}"):
             row = rows[team.code]
-            st.subheader(team.label)
+            st.markdown(f"**{team.label}**")
             if team.code not in eligible:
                 st.caption(f"Scenario unavailable: {row.quote_issue or 'no eligible YES ask'}.")
                 continue
@@ -329,17 +355,15 @@ def render_paper_preview(game: Game, comparison: mc.Comparison | None, *, starte
                         f"Experimental {probability_or_unavailable(row.experimental.probability)}")
             st.markdown(f"**Whole contracts** · {card.contracts}")
             st.markdown(f"**Amount at risk** ({pp.BEFORE_FEES.lower()}) · {card.at_risk}")
-            win, lose = st.columns(2)
-            with win, st.container(border=True):
-                st.markdown(f"**If {team.code} wins**  \n"
-                            f"Payout if they win: **{card.payout_if_win}**  \n"
-                            f"Profit if they win: **{card.profit_if_win}**  \n"
-                            f"_{pp.BEFORE_FEES}_")
-            with lose, st.container(border=True):
-                st.markdown(f"**If {team.code} loses**  \n"
-                            f"Payout if they lose: **{card.payout_if_lose}**  \n"
-                            f"Loss if they lose: **{card.loss_if_lose}**  \n"
-                            f"_{pp.BEFORE_FEES}_")
+            # Outcomes stacked, each figure on one line, so they stay readable in a narrow card.
+            with st.container(border=True, key=f"mm-paper-{team.code.lower()}-win"):
+                st.markdown(f"**If {team.code} wins** · _{pp.BEFORE_FEES.lower()}_  \n"
+                            f"Payout if they win · **{card.payout_if_win}**  \n"
+                            f"Profit if they win · **{card.profit_if_win}**")
+            with st.container(border=True, key=f"mm-paper-{team.code.lower()}-lose"):
+                st.markdown(f"**If {team.code} loses** · _{pp.BEFORE_FEES.lower()}_  \n"
+                            f"Payout if they lose · **{card.payout_if_lose}**  \n"
+                            f"Loss if they lose · **{card.loss_if_lose}**")
             st.markdown(f"**Cash left unspent** · {card.unspent}")
             st.caption(card.note)
 
@@ -484,10 +508,13 @@ def live_experimental(
 
 
 def main() -> None:
-    st.set_page_config(page_title="MarketMind | NBA", layout="centered")
-    st.title("MarketMind")
-    st.caption("NBA pregame outlook")
-    if st.radio("Data", [REPLAY, LIVE], horizontal=True) == LIVE:
+    st.set_page_config(page_title="MarketMind | NBA", page_icon="🏀", layout="wide")
+    st.html(presentation.GLOBAL_CSS)
+    with st.sidebar:
+        st.html('<p class="mm-wordmark">MarketMind</p>'
+                '<p class="mm-tagline">NBA pregame win forecasts beside Kalshi prices</p>')
+        mode = st.radio("Data", [REPLAY, LIVE], horizontal=True)
+    if mode == LIVE:
         show_live()
     else:
         show_replay()
