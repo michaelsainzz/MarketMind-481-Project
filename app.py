@@ -114,12 +114,14 @@ def render_matchup(
     event: MarketEvent | None = None,
     score: ScoreboardScore | None = None,
     pilot: tuple[experimental.ExperimentalForecast | None, str | None] = (None, None),
+    decision: tuple[datetime | None, str | None] = (None, None),
 ) -> None:
     game = matchup.game
     st.caption(f"Tipoff · {eastern_time(game.tipoff)}")
     # The live slate is cached, so re-check tipoff against the clock on every render:
     # a matchup fetched pregame stops being a pregame comparison once tipoff passes.
-    started = not is_replay and (not game.is_scheduled or live.utc_now() >= game.tipoff)
+    now = live.utc_now()  # one clock read per render: the pregame gate and comparison share it
+    started = not is_replay and (not game.is_scheduled or now >= game.tipoff)
     pregame = is_replay or (matchup.state is MatchState.MATCHED and not started)
 
     if not is_replay and not game.is_scheduled:
@@ -198,7 +200,7 @@ def render_matchup(
     if market_source:
         st.caption(f"Kalshi observation · {eastern_time(market_source.observed_at)}")
 
-    render_comparison(matchup, pilot, is_replay=is_replay, started=started)
+    render_comparison(matchup, pilot, is_replay=is_replay, started=started, now=now, decision=decision)
 
     with st.expander("Sources"):
         if game.source:
@@ -225,6 +227,8 @@ def render_comparison(
     *,
     is_replay: bool,
     started: bool,
+    now: datetime,
+    decision: tuple[datetime | None, str | None] = (None, None),
 ) -> None:
     """MM-908-A: each team's two forecasts beside its own YES ask. Read-only; no recommendation."""
     st.header("Compare forecasts with Kalshi")
@@ -235,10 +239,15 @@ def render_comparison(
     result, pilot_issue = pilot
     statistical = result.forecast if result is not None else None
     quotes = matchup.quotes if matchup.state is MatchState.MATCHED else {}
-    if is_replay:
-        when = mc.replay_comparison_time(game, quotes.values(), (matchup.forecast, statistical))
+    decision_time, decision_issue = decision
+    if not is_replay:
+        when = now
+    elif decision_issue:
+        st.warning(decision_issue)
+        when = None
     else:
-        when = live.utc_now()
+        when = mc.replay_comparison_time(game, quotes.values(), (matchup.forecast, statistical),
+                                         decision_time=decision_time)
     comparison = mc.compare(
         game, quotes, matchup.forecast, statistical,
         comparison_time=when, historical=is_replay,
@@ -308,7 +317,11 @@ def show_replay() -> None:
         return
     st.badge(f"Replay · {matchup.game.schedule_date:%b %d, %Y}", color="blue")
     st.selectbox("Matchup", [matchup.game.label])
-    render_matchup(matchup, is_replay=True, pilot=replay_experimental(matchup, schedule))
+    try:
+        decision = replay.saved_decision_time(replay.DEFAULT_SNAPSHOT), None
+    except replay.ReplayError as error:
+        decision = None, str(error)
+    render_matchup(matchup, is_replay=True, pilot=replay_experimental(matchup, schedule), decision=decision)
 
 
 def replay_experimental(

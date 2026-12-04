@@ -20,8 +20,34 @@ DEFAULT_SNAPSHOT = (
 DEFAULT_HISTORY = DEFAULT_SNAPSHOT.with_name("nba-elo-backtest-2026-12-01.json")
 
 
+DECISION_TIME_KEY = "pregame_decision_time"
+
+
 class ReplayError(ValueError):
     """The saved matchup cannot be replayed."""
+
+
+def saved_decision_time(path: Path) -> datetime | None:
+    """The snapshot's stored pregame decision time (MM-908-A), or ``None`` if it has none.
+
+    Raises :class:`ReplayError` when the field is present but is not a
+    timezone-aware ISO timestamp, so the comparison is suppressed rather than
+    silently falling back to another clock.
+    """
+    try:
+        snapshot = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise ReplayError("The saved replay could not be read.") from exc
+    raw = snapshot.get(DECISION_TIME_KEY) if isinstance(snapshot, dict) else None
+    if raw is None:
+        return None
+    try:
+        stamp = datetime.fromisoformat(raw)
+    except (TypeError, ValueError) as exc:
+        raise ReplayError("The saved pregame decision time is not a valid timestamp.") from exc
+    if stamp.tzinfo is None or stamp.utcoffset() is None:
+        raise ReplayError("The saved pregame decision time has no timezone.")
+    return stamp
 
 
 def load_replay(path: Path, *, history_path: Path | None = None) -> Matchup:

@@ -10,6 +10,7 @@ private artifact is configured.
 from __future__ import annotations
 
 import copy
+import json
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -24,7 +25,8 @@ from streamlit.testing.v1 import AppTest
 
 from marketmind_dashboard import experimental, kalshi, live, market_comparison as mc, nba, replay
 from marketmind_dashboard.models import DataError, Forecast, Game, Quote, Source, Team
-from tests.test_mm_908_experimental import synthetic_frozen
+from tests.test_mm_908_experimental import InputTest, synthetic_frozen
+from tests.test_nba_006_elo import CUTOFF
 from tests.test_nba_003_dashboard import TIPOFF
 from tests.test_nba_003_live import KALSHI_SEEN, NBA_SEEN, fetch_with, kalshi_payload, scoreboard_payload
 
@@ -260,7 +262,7 @@ class TimingTest(unittest.TestCase):
         self.assertEqual(mc.replay_comparison_time(GAME, [], [bad]), SEEN)
 
 
-def live_slate(*, nba_seen=NBA_SEEN, quote_seen=KALSHI_SEEN, ask="0.5500", status=1):
+def live_fetch(*, nba_seen=NBA_SEEN, quote_seen=KALSHI_SEEN, ask="0.5500", status=1):
     payload = scoreboard_payload()
     payload["scoreboard"]["games"][0]["gameStatus"] = status
     fetch = fetch_with(payload)
@@ -268,6 +270,11 @@ def live_slate(*, nba_seen=NBA_SEEN, quote_seen=KALSHI_SEEN, ask="0.5500", statu
     market = kalshi_payload()
     market["markets"][1]["yes_ask_dollars"] = ask
     fetch.responses[kalshi.event_url("KXNBAGAME-26DEC01INDCLE")] = (market, quote_seen)
+    return fetch
+
+
+def live_slate(*, nba_seen=NBA_SEEN, quote_seen=KALSHI_SEEN, ask="0.5500", status=1):
+    fetch = live_fetch(nba_seen=nba_seen, quote_seen=quote_seen, ask=ask, status=status)
 
     def forecaster(game):
         return Forecast(game.game_id, nba_seen, Decimal("0.65"), Decimal("0.35"), "nba-elo-v1")
@@ -356,10 +363,84 @@ class DashboardComparisonTest(unittest.TestCase):
         self.assertFalse([t for t in app.table if "Elo gross edge" in t.value.columns])
         self.assertTrue(any("Withdrawn" in i.value for i in app.info))
 
-    def test_market_changes_leave_forecasts_unchanged(self):
-        cheap, dear = live_slate(ask="0.4000"), live_slate(ask="0.7000")
-        self.assertEqual(cheap.matchups[0].forecast, dear.matchups[0].forecast)
-        self.assertNotEqual(cheap.matchups[0].quotes["CLE"].ask_cents, dear.matchups[0].quotes["CLE"].ask_cents)
+    def test_market_changes_leave_both_forecasts_unchanged(self):
+        history = nba.Schedule("2026-27", tuple(InputTest().history()), Source(nba.SCHEDULE_URL, CUTOFF))
+        with TemporaryDirectory() as directory:
+            path, freeze_id = synthetic_frozen(Path(directory))
+            frozen = experimental.load_frozen(path, expected_freeze_id=freeze_id)
+        slates = [live.load_live_slate(fetch=live_fetch(ask=ask), schedule_loader=lambda: history,
+                                       experimental_model=frozen) for ask in ("0.4000", "0.7000")]
+        game_id = slates[0].matchups[0].game.game_id
+        elo_forecasts = [s.matchups[0].forecast for s in slates]
+        stat_forecasts = [s.experimental[game_id].forecast for s in slates]
+        self.assertIsNotNone(elo_forecasts[0])
+        self.assertEqual(elo_forecasts[0], elo_forecasts[1])  # probabilities and cutoff
+        self.assertEqual(stat_forecasts[0], stat_forecasts[1])
+        comparisons = [
+            mc.compare(s.matchups[0].game, s.matchups[0].quotes, elo, stat,
+                       comparison_time=elo.cutoff, historical=False)
+            for s, elo, stat in zip(slates, elo_forecasts, stat_forecasts)
+        ]
+        for model in mc.MODELS:
+            edges = [c.rows[1].cell(model).edge_pp for c in comparisons]
+            self.assertEqual(edges[0] - edges[1], Decimal(30))  # only the CLE ask moved, by 30¢
+
+    def test_live_render_uses_one_clock_read_across_the_tipoff_boundary(self):
+        seen = TIPOFF - timedelta(seconds=30)
+        slate = live_slate(nba_seen=seen, quote_seen=seen)
+        reads = iter([TIPOFF - timedelta(microseconds=1)] + [TIPOFF] * 20)
+        with (patch.object(live, "load_live_slate", lambda **_: slate),
+              patch.object(live, "utc_now", lambda: TIPOFF - timedelta(seconds=40))):
+            app = AppTest.from_file(str(APP), default_timeout=20).run()
+            with patch.object(live, "utc_now", lambda: next(reads)):
+                app.radio[0].set_value("Live today").run()
+        self.assertFalse(app.exception)
+        table = self.comparison(app)  # the render's single read was pregame: edges, no tipoff warning
+        self.assertEqual(list(table["Elo gross edge"]), ["−12.0 pp", "+10.0 pp"])
+        self.assertFalse(any("at or after tipoff" in w.value for w in app.warning))
+
+
+class ReplayDecisionTimeTest(unittest.TestCase):
+    def setUp(self):
+        st.cache_resource.clear()
+        self.addCleanup(st.cache_resource.clear)
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.directory = Path(directory.name)
+
+    def open_with(self, value):
+        snapshot = json.loads(replay.DEFAULT_SNAPSHOT.read_text(encoding="utf-8"))
+        snapshot[replay.DECISION_TIME_KEY] = value
+        path = self.directory / "snapshot.json"
+        path.write_text(json.dumps(snapshot), encoding="utf-8")
+        with (patch.object(replay, "DEFAULT_SNAPSHOT", path),
+              patch.dict(os.environ, {}, clear=False)):
+            os.environ.pop(experimental.ARTIFACT_ENV, None)
+            app = AppTest.from_file(str(APP), default_timeout=20).run()
+        self.assertFalse(app.exception)
+        return app, [t.value for t in app.table if "Elo gross edge" in t.value.columns][0]
+
+    def test_saved_decision_time_is_the_historical_clock(self):
+        app, table = self.open_with("2026-12-01T22:56:00+00:00")
+        self.assertIn("Historical comparison time · Dec 01, 2026 at 05:56 PM EST",
+                      " ".join(c.value for c in app.caption))
+        self.assertNotEqual(list(table["Elo gross edge"]), ["—", "—"])
+
+    def test_saved_decision_time_at_tipoff_suppresses_the_comparison(self):
+        app, table = self.open_with("2026-12-02T00:00:00+00:00")
+        self.assertEqual(list(table["Elo gross edge"]), ["—", "—"])
+        self.assertTrue(any("at or after tipoff" in w.value for w in app.warning))
+        self.assertEqual(list(table["YES ask"]), ["47¢", "55¢"])
+
+    def test_malformed_or_naive_decision_time_suppresses_with_a_reason(self):
+        for value, reason in (("not a time", "not a valid timestamp"), ("2026-12-01T22:56:00", "no timezone")):
+            st.cache_resource.clear()
+            app, table = self.open_with(value)
+            self.assertEqual(list(table["Elo gross edge"]), ["—", "—"])
+            self.assertTrue(any(reason in w.value for w in app.warning))
+
+    def test_snapshot_without_a_decision_time_returns_none(self):
+        self.assertIsNone(replay.saved_decision_time(replay.DEFAULT_SNAPSHOT))
 
 
 @unittest.skipUnless(os.environ.get(experimental.ARTIFACT_ENV), "private MM-902 freeze not configured")
