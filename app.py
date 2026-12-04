@@ -318,28 +318,30 @@ def render_paper_preview(game: Game, comparison: mc.Comparison | None, *, starte
                 continue
             if selected == team.code:
                 st.badge("Selected for preview", color="blue")
-            preview = pp.scenario(budget, team, eligible[team.code])
-            st.markdown(f"YES ask **{mc.format_cents(preview.ask_cents)}** · observed "
-                        f"{eastern_time(preview.observed_at)}")
-            st.markdown(f"Win rate needed to break even before fees: "
-                        f"**{pp.format_percent(preview.break_even_percent)}** · "
+            quote = eligible[team.code]
+            card = pp.card_text(budget, team, quote)  # everything formatted before drawing
+            if card is None:
+                st.caption(f"Scenario unavailable: {pp.OUT_OF_RANGE}.")
+                continue
+            st.markdown(f"YES ask **{card.ask}** · observed {eastern_time(quote.observed_at)}")
+            st.markdown(f"Win rate needed to break even before fees: **{card.break_even}** · "
                         f"Elo {probability_or_unavailable(row.elo.probability)} · "
                         f"Experimental {probability_or_unavailable(row.experimental.probability)}")
-            st.markdown(f"**Whole contracts** · {preview.contracts}")
-            st.markdown(f"**Amount at risk** ({pp.BEFORE_FEES.lower()}) · {pp.format_money(preview.cost)}")
+            st.markdown(f"**Whole contracts** · {card.contracts}")
+            st.markdown(f"**Amount at risk** ({pp.BEFORE_FEES.lower()}) · {card.at_risk}")
             win, lose = st.columns(2)
             with win, st.container(border=True):
                 st.markdown(f"**If {team.code} wins**  \n"
-                            f"Payout if they win: **{pp.format_money(preview.payout_if_win)}**  \n"
-                            f"Profit if they win: **{pp.format_money(preview.profit_if_win, signed=True)}**  \n"
+                            f"Payout if they win: **{card.payout_if_win}**  \n"
+                            f"Profit if they win: **{card.profit_if_win}**  \n"
                             f"_{pp.BEFORE_FEES}_")
             with lose, st.container(border=True):
                 st.markdown(f"**If {team.code} loses**  \n"
-                            f"Payout if they lose: **{pp.format_money(Decimal(0))}**  \n"
-                            f"Loss if they lose: **{pp.format_money(preview.loss_if_lose)}**  \n"
+                            f"Payout if they lose: **{card.payout_if_lose}**  \n"
+                            f"Loss if they lose: **{card.loss_if_lose}**  \n"
                             f"_{pp.BEFORE_FEES}_")
-            st.markdown(f"**Cash left unspent** · {pp.format_money(preview.unspent)}")
-            st.caption(preview.note())
+            st.markdown(f"**Cash left unspent** · {card.unspent}")
+            st.caption(card.note)
 
     st.caption("Before fees and slippage: costs reduce any payout, and quotes can change before a fill. "
                "Each card uses one quoted price with no assumption about deeper prices. "

@@ -151,6 +151,14 @@ class ScenarioTest(unittest.TestCase):
         self.assertEqual(unsized.unspent, 0)
         self.assertEqual(pp.format_money(Decimal("9" * 60 + ".995")), "$" + f"{10 ** 60:,}" + ".00")
 
+    def test_card_text_withholds_inputs_beyond_the_conversion_limit(self):
+        normal = pp.card_text(pp.parse_budget("100.00"), CLE, quote("55"))
+        self.assertEqual((normal.contracts, normal.at_risk, normal.profit_if_win, normal.break_even),
+                         ("181", "$99.55", "+$81.45", "55%"))
+        huge_budget = pp.parse_budget("9" * 4301 + ".00")  # accepted: the task sets no upper bound
+        self.assertIsNone(pp.card_text(huge_budget, CLE, quote("55")))
+        self.assertIsNone(pp.card_text(pp.parse_budget("100.00"), CLE, quote("1E-4300", size="40")))
+
     def test_large_amounts_display_with_separators(self):
         self.assertEqual(pp.format_money(Decimal("12345.678")), "$12,345.68")
 
@@ -380,6 +388,22 @@ class DashboardPreviewTest(unittest.TestCase):
         app = self.open_live(slate, seen + timedelta(seconds=10))
         self.assertEqual(self.contracts(app), ["40", "181"])
         self.assertIn("Compare forecasts with Kalshi", [h.value for h in app.header])
+        self.assertTrue([t for t in app.table if "Elo gross edge" in t.value.columns])
+
+    def test_out_of_range_inputs_withhold_only_that_card(self):
+        app = AppTest.from_file(str(APP), default_timeout=20).run()
+        app.text_input(key="paper_budget").set_value("9" * 4301 + ".00").run()
+        self.assertFalse(app.exception)
+        self.assertEqual(self.contracts(app), [])
+        self.assertEqual(sum("outside the range the preview can illustrate" in c.value for c in app.caption), 2)
+        self.assertTrue([t for t in app.table if "Elo gross edge" in t.value.columns])  # comparison still renders
+
+        seen = TIPOFF - timedelta(minutes=10)
+        slate = live_slate(seen=seen, market_changes={0: {"yes_ask_dollars": "1E-4302", "yes_ask_size_fp": "40"}})
+        st.cache_resource.clear()
+        app = self.open_live(slate, seen + timedelta(seconds=10))
+        self.assertEqual(self.contracts(app), ["181"])  # IND withheld, CLE unaffected
+        self.assertTrue(any("outside the range the preview can illustrate" in c.value for c in app.caption))
         self.assertTrue([t for t in app.table if "Elo gross edge" in t.value.columns])
 
 

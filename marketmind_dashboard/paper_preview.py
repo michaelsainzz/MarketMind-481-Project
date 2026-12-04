@@ -180,6 +180,52 @@ def scenario(budget: Decimal, team: Team, quote: Quote) -> Scenario:
 
 # --- Display (rounding happens only here) ---------------------------------------
 
+OUT_OF_RANGE = ("this budget and ask are outside the range the preview can illustrate, "
+                "so this card is withheld")
+
+
+@dataclass(frozen=True)
+class CardText:
+    """Every formatted figure for one card, produced before anything is drawn."""
+
+    ask: str
+    break_even: str
+    contracts: str
+    at_risk: str
+    payout_if_win: str
+    profit_if_win: str
+    payout_if_lose: str
+    loss_if_lose: str
+    unspent: str
+    note: str
+
+
+def card_text(budget: Decimal, team: Team, quote: Quote) -> CardText | None:
+    """Compute and format one card, or ``None`` when the inputs exceed what can be shown.
+
+    Accepted budgets and quotes have no upper bound, but Python cannot turn an
+    integer of more than its configured digit limit (4,300 by default) into
+    text. Rather than let one card abort the page, any arithmetic or conversion
+    failure withholds just this card; the caller shows :data:`OUT_OF_RANGE`.
+    """
+    try:
+        preview = scenario(budget, team, quote)
+        return CardText(
+            ask=f"{_plain(preview.ask_cents)}¢",
+            break_even=format_percent(preview.break_even_percent),
+            contracts=str(preview.contracts),
+            at_risk=format_money(preview.cost),
+            payout_if_win=format_money(preview.payout_if_win),
+            profit_if_win=format_money(preview.profit_if_win, signed=True),
+            payout_if_lose=format_money(Decimal(0)),
+            loss_if_lose=format_money(preview.loss_if_lose),
+            unspent=format_money(preview.unspent),
+            note=preview.note(),
+        )
+    except (ValueError, ArithmeticError):
+        return None
+
+
 def format_money(value: Decimal, *, signed: bool = False) -> str:
     """Dollars to the cent with thousands separators; ``signed`` adds +/− for profit and loss."""
     with localcontext() as context:
