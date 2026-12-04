@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
+from dataclasses import dataclass
 from datetime import date, datetime
 from hashlib import sha256
 import json
@@ -12,13 +13,14 @@ from urllib.parse import parse_qs, urlsplit
 
 from . import nba
 from .historical_input import (
-    PROVIDER_GAME_IDS, PROVIDER_INPUT_VERSION, TEAM_CODES, TEAM_IDS,
+    NBA_TIMEZONE, PROVIDER_GAME_IDS, PROVIDER_INPUT_VERSION, TEAM_CODES, TEAM_IDS,
     _final, _iso_date, _nonfinite, _timestamp, _unique_object, season_name,
 )
 from .models import DataError, Source, _text
 
 
 CAPTURE_VERSION = "balldontlie-games-capture-v2"
+DATE_RECONCILIATION_VERSION = "balldontlie-date-reconciliation-v1"
 GAMES_URL = "https://api.balldontlie.io/v1/games"
 CUP_CHAMPIONSHIPS = {
     2023: (date(2023, 12, 9), frozenset(("IND", "LAL")), "https://www.nba.com/game/ind-vs-lal-0062300001"),
@@ -28,6 +30,17 @@ CUP_CHAMPIONSHIPS = {
 CUP_RULES = "https://www.nba.com/news/nba-cup-101"
 
 
+@dataclass(frozen=True)
+class DateAssertion:
+    provider_schedule_date: date
+    tipoff_utc: datetime
+    evidence_url: str
+
+    @property
+    def corrected_schedule_date(self) -> date:
+        return self.tipoff_utc.astimezone(NBA_TIMEZONE).date()
+
+
 def _load(path: Path, field: str) -> tuple[dict, str]:
     try:
         raw = path.read_bytes()
@@ -35,6 +48,39 @@ def _load(path: Path, field: str) -> tuple[dict, str]:
         return nba._mapping(payload, field), sha256(raw).hexdigest()
     except (OSError, ValueError) as exc:
         raise DataError(f"cannot read {field} at {path}: {exc}") from exc
+
+
+def _date_assertions(path: Path, season: int) -> tuple[dict[str, DateAssertion], dict]:
+    payload, digest = _load(path, "BALLDONTLIE date reconciliation")
+    if payload.get("schema_version") != DATE_RECONCILIATION_VERSION:
+        raise DataError(f"date reconciliation schema_version must be {DATE_RECONCILIATION_VERSION}")
+    if type(payload.get("season")) is not int or payload["season"] != season:
+        raise DataError("date reconciliation season must match the capture")
+    record = nba._mapping(payload.get("source"), "date reconciliation source")
+    source = Source(record.get("url"), _timestamp(record.get("observed_at"), "date reconciliation observed_at"))
+    assertions = {}
+    for value in nba._sequence(payload.get("games"), "date reconciliation games"):
+        row = nba._mapping(value, "date reconciliation game")
+        game_id = row.get("game_id")
+        if not isinstance(game_id, str) or not re.fullmatch(r"balldontlie:[1-9][0-9]*", game_id):
+            raise DataError("date reconciliation requires a namespaced BALLDONTLIE game ID")
+        if game_id in assertions:
+            raise DataError(f"duplicate date reconciliation for {game_id}")
+        provider_day = _iso_date(row.get("provider_schedule_date"))
+        tipoff = _timestamp(row.get("tipoff_utc"), "date reconciliation tipoff_utc")
+        evidence = Source(row.get("evidence_url"), source.observed_at)
+        assertion = DateAssertion(provider_day, tipoff, evidence.url)
+        if assertion.corrected_schedule_date == provider_day:
+            raise DataError(f"{game_id}: date reconciliation requires a real Eastern date disagreement")
+        assertions[game_id] = assertion
+    if not assertions:
+        raise DataError("date reconciliation games cannot be empty")
+    return assertions, {
+        "kind": "balldontlie_date_reconciliation",
+        "url": source.url,
+        "observed_at": source.observed_at.isoformat(),
+        "sha256": digest,
+    }
 
 
 def _positive_int(value: object, field: str) -> int:
@@ -88,10 +134,17 @@ def _cup_evidence(row: dict, season: int, day: date, teams: frozenset[str]) -> s
     return None
 
 
-def _game_row(row: dict, game_id: str, source: Source, season: int) -> tuple[dict, bool]:
+def _game_row(
+    row: dict, game_id: str, source: Source, season: int, date_assertion: DateAssertion | None,
+) -> tuple[dict, bool]:
     if type(row.get("season")) is not int or row["season"] != season:
         raise DataError("BALLDONTLIE game season contradicts capture request")
     day = _iso_date(row.get("date"))
+    if date_assertion is not None:
+        tipoff = _timestamp(row.get("datetime"), "tipoff_utc")
+        if (day, tipoff) != (date_assertion.provider_schedule_date, date_assertion.tipoff_utc):
+            raise DataError("date reconciliation does not match the captured date and UTC tipoff")
+        day = date_assertion.corrected_schedule_date
     if day.year - int(day.month < 7) != season:
         raise DataError("BALLDONTLIE game date is outside the captured season")
     home = _provider_team(row.get("home_team"))
@@ -124,7 +177,7 @@ def _game_row(row: dict, game_id: str, source: Source, season: int) -> tuple[dic
 
 
 def _stream(
-    capture_path: Path, season: int, stream: str, entries: object,
+    capture_path: Path, season: int, stream: str, entries: object, assertions: dict[str, DateAssertion],
 ) -> tuple[dict[str, tuple[dict, bool]], list[dict]]:
     pages = nba._sequence(entries, "BALLDONTLIE capture pages")
     if not pages:
@@ -169,13 +222,13 @@ def _stream(
             if game_id in games:
                 raise DataError(f"duplicate BALLDONTLIE game ID {game_id} in {stream} capture")
             try:
-                games[game_id] = _game_row(row, game_id, source, season)
+                games[game_id] = _game_row(row, game_id, source, season, assertions.get(game_id))
             except DataError as exc:
                 raise DataError(f"{game_id}: {exc}") from exc
     return games, artifacts
 
 
-def normalize_balldontlie(capture_path: Path) -> dict:
+def normalize_balldontlie(capture_path: Path, date_reconciliation: Path | None = None) -> dict:
     """Convert authenticated captures supplied locally without making requests."""
     capture, _ = _load(capture_path, "BALLDONTLIE capture")
     if capture.get("schema_version") != CAPTURE_VERSION:
@@ -190,11 +243,14 @@ def normalize_balldontlie(capture_path: Path) -> dict:
     if set(streams) != set(required):
         raise DataError(f"BALLDONTLIE capture requires exactly these streams: {', '.join(required)}")
 
+    assertions, assertion_artifact = (
+        _date_assertions(date_reconciliation, season) if date_reconciliation is not None else ({}, None)
+    )
     entries = {}
     artifacts = []
     duplicates = 0
     for stream in required:
-        stream_games, stream_artifacts = _stream(capture_path, season, stream, streams[stream])
+        stream_games, stream_artifacts = _stream(capture_path, season, stream, streams[stream], assertions)
         artifacts.extend(stream_artifacts)
         for game_id, entry in stream_games.items():
             if game_id in entries:
@@ -221,15 +277,32 @@ def normalize_balldontlie(capture_path: Path) -> dict:
             f"{deficient} teams differ from {expected_per_team} games"
         )
 
+    reconciliation = {"cross_stream_duplicates": duplicates, "exclusions": exclusions}
+    observed_at = max(item["observed_at"] for item in artifacts)
+    if assertion_artifact is not None:
+        unused = assertions.keys() - {game["game_id"] for game in games}
+        if unused:
+            raise DataError("unused date reconciliations: " + ", ".join(sorted(unused)))
+        artifacts.append(assertion_artifact)
+        reconciliation["date_repairs"] = [
+            {
+                "game_id": game_id,
+                "provider_schedule_date": assertion.provider_schedule_date.isoformat(),
+                "corrected_schedule_date": assertion.corrected_schedule_date.isoformat(),
+                "tipoff_utc": assertion.tipoff_utc.isoformat(),
+                "evidence_url": assertion.evidence_url,
+            }
+            for game_id, assertion in sorted(assertions.items())
+        ]
     return {
         "schema_version": PROVIDER_INPUT_VERSION,
         "game_id_namespace": PROVIDER_GAME_IDS,
         "synthetic": synthetic,
         "source": {
             "url": artifacts[0]["url"],
-            "observed_at": max(item["observed_at"] for item in artifacts),
+            "observed_at": observed_at,
             "artifacts": artifacts,
-            "reconciliation": {"cross_stream_duplicates": duplicates, "exclusions": exclusions},
+            "reconciliation": reconciliation,
         },
         "games": games,
     }

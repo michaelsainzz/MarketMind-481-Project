@@ -373,6 +373,7 @@ def main(argv: list[str] | None = None) -> int:
     bdl = commands.add_parser("normalize-balldontlie", help="convert saved BALLDONTLIE Games pages")
     bdl.add_argument("--capture", type=Path, required=True)
     bdl.add_argument("--output", type=Path, required=True)
+    bdl.add_argument("--date-reconciliation", type=Path)
     args = parser.parse_args(argv)
     try:
         if args.command == "build":
@@ -380,7 +381,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{manifest['dataset_id']} ({manifest['coverage_status']})")
         else:
             content = (normalize_nba(args.input) if args.command == "normalize-nba"
-                       else normalize_balldontlie(args.capture))
+                       else normalize_balldontlie(args.capture, args.date_reconciliation))
             with args.output.open("x", encoding="utf-8") as stream:
                 stream.write(_json(content) + "\n")
     except (OSError, DataError) as exc:

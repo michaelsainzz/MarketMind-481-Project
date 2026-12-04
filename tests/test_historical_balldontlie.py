@@ -200,3 +200,89 @@ class BallDontLieCaptureTest(unittest.TestCase):
         self.capture["synthetic"] = False
         with self.assertRaisesRegex(DataError, "2/1230 finals, 30 teams differ from 82 games"):
             self.normalize()
+
+    def _repair(self):
+        for response in self.responses.values():
+            for row in response["data"]:
+                if row["id"] == 102:
+                    row["date"] = "2025-12-12"
+        return {
+            "schema_version": "balldontlie-date-reconciliation-v1",
+            "season": 2025,
+            "source": {"url": "https://example.invalid/review", "observed_at": "2026-06-01T00:00:00Z"},
+            "games": [{
+                "game_id": "balldontlie:102",
+                "provider_schedule_date": "2025-12-12",
+                "tipoff_utc": "2025-12-14T00:30:00Z",
+                "evidence_url": "https://example.invalid/independent-evidence/102",
+            }],
+        }
+
+    def _write_repair(self, sidecar):
+        path = self.root / "date-reconciliation.json"
+        path.write_text(json.dumps(sidecar), encoding="utf-8")
+        self.write_capture()
+        return path
+
+    def test_exact_date_repair_preserves_evidence_and_does_not_advance_capture_time(self):
+        sidecar = self._repair()
+        path = self._write_repair(sidecar)
+        with self.assertRaisesRegex(DataError, "NBA Eastern date"):
+            self.normalize()
+        result_path = self.root / "cli-normalized.json"
+        self.assertEqual(historical.main([
+            "normalize-balldontlie", "--capture", str(self.root / "capture.json"),
+            "--date-reconciliation", str(path), "--output", str(result_path),
+        ]), 0)
+        payload = json.loads(result_path.read_text())
+        self.assertEqual(payload["games"][-1]["schedule_date"], "2025-12-13")
+        self.assertEqual(payload["games"][-1]["tipoff_utc"], "2025-12-14T00:30:00+00:00")
+        self.assertEqual(payload["source"]["observed_at"], "2026-05-01T12:01:00+00:00")
+        self.assertNotIn("schedule", payload)
+        manifest, rows, _ = self._build(payload, "repaired")
+        self.assertEqual(rows[-1]["cutoff_basis"], "reconstructed_tipoff")
+        self.assertEqual(rows[-1]["forecast_cutoff_utc"], "2025-12-13T23:30:00+00:00")
+        source = next(iter(manifest["sources"].values()))
+        self.assertEqual(source["reconciliation"]["date_repairs"], [{
+            **sidecar["games"][0],
+            "corrected_schedule_date": "2025-12-13",
+            "tipoff_utc": "2025-12-14T00:30:00+00:00",
+        }])
+        self.assertEqual(source["artifacts"][-1], {
+            "kind": "balldontlie_date_reconciliation",
+            "url": "https://example.invalid/review",
+            "observed_at": "2026-06-01T00:00:00+00:00",
+            "sha256": sha256(path.read_bytes()).hexdigest(),
+        })
+
+    def test_unused_duplicate_and_stale_date_assertions_fail_closed(self):
+        sidecar = self._repair()
+        for changes, error in [
+            ({"tipoff_utc": "2025-12-14T01:30:00Z"}, "does not match"),
+            ({"provider_schedule_date": "2025-12-11"}, "does not match"),
+            ({"provider_schedule_date": "2025-12-13"}, "real Eastern date disagreement"),
+            ({"evidence_url": "http://example.invalid/evidence"}, "HTTPS"),
+        ]:
+            with self.subTest(changes=changes):
+                variant = deepcopy(sidecar)
+                variant["games"][0].update(changes)
+                path = self._write_repair(variant)
+                with self.assertRaisesRegex(DataError, error):
+                    normalize_balldontlie(self.root / "capture.json", path)
+        for new_id, error in [
+            ("balldontlie:102", "duplicate date reconciliation"),
+            ("balldontlie:999", "unused date reconciliations"),
+        ]:
+            with self.subTest(game_id=new_id):
+                variant = deepcopy(sidecar)
+                variant["games"].append({**variant["games"][0], "game_id": new_id})
+                path = self._write_repair(variant)
+                with self.assertRaisesRegex(DataError, error):
+                    normalize_balldontlie(self.root / "capture.json", path)
+
+    def test_date_sidecar_cannot_replace_missing_utc(self):
+        sidecar = self._repair()
+        self.responses["one"]["data"][-1]["datetime"] = None
+        path = self._write_repair(sidecar)
+        with self.assertRaisesRegex(DataError, "tipoff_utc"):
+            normalize_balldontlie(self.root / "capture.json", path)

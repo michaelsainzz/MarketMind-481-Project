@@ -242,7 +242,33 @@ def _reconciliation(value: object) -> dict:
         if entry.get("reason") != "nba_cup_championship":
             raise DataError("unsupported source exclusion reason")
         excluded.append({"game_id": game_id, "reason": entry["reason"], "evidence_url": url})
-    return {"cross_stream_duplicates": duplicates, "exclusions": excluded}
+    reconciliation = {"cross_stream_duplicates": duplicates, "exclusions": excluded}
+    if "date_repairs" in record:
+        repairs = []
+        seen = set()
+        for item in nba._sequence(record["date_repairs"], "source date repairs"):
+            repair = nba._mapping(item, "source date repair")
+            game_id = repair.get("game_id")
+            if not isinstance(game_id, str) or not re.fullmatch(r"balldontlie:[1-9][0-9]*", game_id):
+                raise DataError("source date repairs require a namespaced BALLDONTLIE game ID")
+            if game_id in seen:
+                raise DataError(f"duplicate source date repair for {game_id}")
+            seen.add(game_id)
+            provider_day = _iso_date(repair.get("provider_schedule_date"))
+            corrected_day = _iso_date(repair.get("corrected_schedule_date"))
+            tipoff = _timestamp(repair.get("tipoff_utc"), "date repair tipoff_utc")
+            evidence = Source(repair.get("evidence_url"), tipoff)
+            if corrected_day != tipoff.astimezone(NBA_TIMEZONE).date() or provider_day == corrected_day:
+                raise DataError(f"{game_id}: source date repair must correct an Eastern date disagreement")
+            repairs.append({
+                "game_id": game_id,
+                "provider_schedule_date": provider_day.isoformat(),
+                "corrected_schedule_date": corrected_day.isoformat(),
+                "tipoff_utc": tipoff.isoformat(),
+                "evidence_url": evidence.url,
+            })
+        reconciliation["date_repairs"] = repairs
+    return reconciliation
 
 
 def load_inputs(paths: list[Path]) -> HistoricalInput:
