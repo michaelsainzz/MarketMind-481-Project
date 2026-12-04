@@ -201,7 +201,10 @@ def holdout(bundle: Path, frozen_path: Path) -> tuple[dict, bytes]:
     for version in forecasts:
         if version == FULL:
             continue
-        result = compare_formal_experiments(forecasts[FULL], forecasts[version], outcomes, expected_games=games, eps=EPSILON)
+        # MM-902-A reports B minus A. Put the full model in B for every delta.
+        result = compare_formal_experiments(
+            forecasts[version], forecasts[FULL], outcomes, expected_games=games, eps=EPSILON,
+        )
         if len(result.alignment.paired_games) != len(games) or result.alignment.cutoff_mismatches:
             raise DataError("formal evaluation did not preserve the common holdout cohort")
         interval = _blocked_uncertainty(examples, forecasts[FULL], forecasts[version])
