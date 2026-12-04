@@ -57,7 +57,8 @@ time. **Refresh live data** requests an immediate update.
 HTTPS requests use the `certifi` certificate bundle installed with the
 dashboard requirements, so Live today also works on Python builds that ship
 without system certificates (such as the python.org macOS installer). Set
-`SSL_CERT_FILE` to use a different trust store.
+`SSL_CERT_FILE` or `SSL_CERT_DIR` before launching to use a different trust
+store.
 
 Run checks with `python -m unittest discover -s tests -v`.
 
