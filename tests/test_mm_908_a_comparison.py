@@ -460,7 +460,8 @@ class ReplayDecisionTimeTest(unittest.TestCase):
             return real(path, *args, **kwargs)
 
         with patch.object(Path, "read_text", counting):
-            replay.load_replay_bundle(replay.DEFAULT_SNAPSHOT, history_path=replay.DEFAULT_HISTORY)
+            app = AppTest.from_file(str(APP), default_timeout=20).run()  # full dashboard render
+        self.assertFalse(app.exception)
         self.assertEqual(len(reads), 1)
 
 
