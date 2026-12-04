@@ -343,7 +343,7 @@ def render_paper_preview(game: Game, comparison: mc.Comparison | None, *, starte
                 st.caption(f"Scenario unavailable: {row.quote_issue or 'no eligible YES ask'}.")
                 continue
             if selected == team.code:
-                st.badge("Selected for preview", color="blue")
+                st.badge("Selected for preview", color="gray")  # blue means Elo in the MM-909 theme
             quote = eligible[team.code]
             card = pp.card_text(budget, team, quote)  # everything formatted before drawing
             if card is None:

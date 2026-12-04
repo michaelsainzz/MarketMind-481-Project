@@ -10,6 +10,7 @@ from datetime import timedelta
 from decimal import Decimal
 from fractions import Fraction
 import copy
+import sys
 import os
 from pathlib import Path
 import unittest
@@ -27,6 +28,28 @@ from tests.test_nba_003_live import SYNTHETIC_GAME, fetch_with, kalshi_payload, 
 APP = Path(__file__).resolve().parents[1] / "app.py"
 CLE = Team("CLE", "Cleveland", "Cavaliers")
 SEEN = TIPOFF - timedelta(hours=1)
+
+
+def headings_in_order(app) -> list[str]:
+    """Header and subheader text in page order, walking the rendered element tree."""
+    found: list[str] = []
+
+    def walk(node):
+        children = getattr(node, "children", None) or {}
+        for child in (children.values() if isinstance(children, dict) else children):
+            if type(child).__name__ in ("Header", "Subheader"):
+                found.append(child.value)
+            walk(child)
+
+    walk(app.main)
+    return found
+
+
+def default_int_digit_limit(test: unittest.TestCase) -> None:
+    """Pin Python's 4,300-digit int-to-text limit for a test, whatever the environment sets."""
+    previous = sys.get_int_max_str_digits()
+    sys.set_int_max_str_digits(4300)
+    test.addCleanup(sys.set_int_max_str_digits, previous)
 
 
 def quote(ask: str, size: str | None = None) -> Quote:
@@ -152,6 +175,7 @@ class ScenarioTest(unittest.TestCase):
         self.assertEqual(pp.format_money(Decimal("9" * 60 + ".995")), "$" + f"{10 ** 60:,}" + ".00")
 
     def test_card_text_withholds_inputs_beyond_the_conversion_limit(self):
+        default_int_digit_limit(self)
         normal = pp.card_text(pp.parse_budget("100.00"), CLE, quote("55"))
         self.assertEqual((normal.contracts, normal.at_risk, normal.profit_if_win, normal.break_even),
                          ("181", "$99.55", "+$81.45", "55%"))
@@ -231,10 +255,11 @@ class DashboardPreviewTest(unittest.TestCase):
     def test_replay_shows_both_cards_with_the_100_dollar_example(self):
         app = AppTest.from_file(str(APP), default_timeout=20).run()
         self.assertFalse(app.exception)
-        headers = [h.value for h in app.header]
-        self.assertEqual(headers[-1], "Compare forecasts with Kalshi")  # MM-909 header order unchanged
-        self.assertNotIn("Paper budget preview", headers)
-        self.assertIn("Paper budget preview", [h.value for h in app.subheader])
+        self.assertEqual(headings_in_order(app), [  # MM-909 header order, preview between prices and comparison
+            "Elo Win Forecast", "Statistical Win Forecast (Experimental)", "Kalshi prices",
+            "Paper budget preview", "Compare forecasts with Kalshi",
+        ])
+        self.assertIn("Paper budget preview", [h.value for h in app.subheader])  # a subheader, not a header
         self.assertEqual(self.contracts(app), ["212", "181"])  # IND at its own 47¢, CLE at 55¢
         _, text = self.cards(app)
         for figure in ("**Amount at risk** (before fees) · $99.55", "Payout if they win · **$181.00**",
@@ -392,6 +417,7 @@ class DashboardPreviewTest(unittest.TestCase):
         self.assertTrue([t for t in app.table if "Elo gross edge" in t.value.columns])
 
     def test_out_of_range_inputs_withhold_only_that_card(self):
+        default_int_digit_limit(self)
         app = AppTest.from_file(str(APP), default_timeout=20).run()
         app.text_input(key="paper_budget").set_value("9" * 4301 + ".00").run()
         self.assertFalse(app.exception)
