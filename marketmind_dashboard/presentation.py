@@ -5,6 +5,7 @@ plots model probabilities only. Prices stay in the Kalshi panel, and the caller
 passes no forecast once the pregame gate closes.
 """
 
+from decimal import Decimal
 from html import escape
 
 from .models import Forecast, Game
@@ -90,12 +91,13 @@ h1, h2, h3 { letter-spacing: 0.005em; }
 """
 
 
-def _pct(value: float) -> str:
+def _pct(value: Decimal | float) -> str:
     return f"{value:.1%}".replace(".0%", "%")
 
 
-def _position(home_probability: float) -> str:
-    return f"{min(max(home_probability, 0.0), 1.0) * 100:.2f}%"
+def _position(home_probability: Decimal | float) -> str:
+    clamped = min(max(float(home_probability), 0.0), 1.0)
+    return f"{clamped * 100:.2f}%"
 
 
 def matchup_header(
