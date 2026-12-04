@@ -1,15 +1,16 @@
 """Run with `python -m streamlit run app.py` from the repository root."""
 
 from datetime import datetime
+import os
 from typing import Mapping
 from zoneinfo import ZoneInfo
 
 import streamlit as st
 
-from marketmind_dashboard import kalshi, live, replay
+from marketmind_dashboard import experimental, kalshi, live, replay
 from marketmind_dashboard.matching import current_quotes
-from marketmind_dashboard.models import DataError, MarketEvent, Matchup, MatchState, Quote
-from marketmind_dashboard.nba import Schedule, ScoreboardScore, fetch_schedule
+from marketmind_dashboard.models import DataError, Forecast, Game, MarketEvent, Matchup, MatchState, Quote
+from marketmind_dashboard.nba import Schedule, ScoreboardScore, fetch_schedule, load_saved_schedule
 
 
 EASTERN = ZoneInfo("America/New_York")
@@ -26,9 +27,75 @@ def elo_history() -> Schedule:
     return fetch_schedule()
 
 
+@st.cache_resource(show_spinner=False)
+def _frozen_model(location: str) -> tuple[experimental.FrozenModel | None, str | None]:
+    return experimental.configured_model({experimental.ARTIFACT_ENV: location})
+
+
+def experimental_model() -> tuple[experimental.FrozenModel | None, str | None]:
+    """The reviewed MM-902 artifact from MARKETMIND_MM902_FROZEN, or why it is unavailable."""
+    return _frozen_model(os.environ.get(experimental.ARTIFACT_ENV, "").strip())
+
+
 @st.cache_resource(ttl=LIVE_REFRESH_SECONDS, show_spinner="Reading NBA and Kalshi public data...")
 def live_slate() -> live.LiveSlate:
-    return live.load_live_slate(schedule_loader=elo_history)
+    frozen, _ = experimental_model()
+    return live.load_live_slate(schedule_loader=elo_history, experimental_model=frozen)
+
+
+def probability_text(value) -> str:
+    return f"{value:.1%}".replace(".0%", "%")
+
+
+def favorite_caption(game: Game, forecast: Forecast) -> str:
+    if forecast.home_win_probability == 0.5:
+        return "Model favorite · Tie"
+    favorite = game.home if forecast.home_win_probability > 0.5 else game.away
+    return f"Model favorite · {favorite.label}"
+
+
+def render_experimental(
+    game: Game,
+    result: experimental.ExperimentalForecast | None,
+    issue: str | None,
+    *,
+    started: bool,
+    is_replay: bool,
+) -> None:
+    """MM-908 pilot panel: separate from Elo and from Kalshi prices."""
+    st.header(experimental.PANEL_TITLE)
+    st.caption("MM-902 logistic model on Elo and recent form. On the 2025–26 holdout it improved "
+               "Brier score over Elo but missed the calibration gate, so it stays experimental.")
+    if started:
+        st.info("The pregame forecast is no longer shown because the game has started.")
+        return
+    if result is None:
+        st.info(issue or "The experimental forecast is unavailable.")
+        return
+    forecast = result.forecast
+    if is_replay:
+        st.caption("Historical backtest · same reconstructed history and cutoff as the Elo replay.")
+    for column, team, probability in zip(
+        st.columns(2), (game.away, game.home),
+        (forecast.away_win_probability, forecast.home_win_probability),
+    ):
+        column.metric(f"{team.label} · experimental", probability_text(probability))
+    st.caption(favorite_caption(game, forecast))
+    st.caption(f"{forecast.model_version} · freeze {result.short_freeze_id} · "
+               f"data cutoff {eastern_time(forecast.cutoff)}")
+    available = len(experimental.INPUTS) - len(result.missing)
+    with st.expander(f"Model inputs · {available} of {len(experimental.INPUTS)} available"):
+        st.table([
+            {
+                "Input": experimental.INPUT_LABELS[key],
+                "Value": "—" if result.values[key] is None else f"{result.values[key]:+.3f}",
+                "Status": result.missing.get(key, "available").replace("_", " "),
+            }
+            for key in experimental.INPUTS
+        ])
+        st.caption("Missing inputs use the training mean, as in MM-902. Eligible finals before cutoff: "
+                   + ", ".join(f"{code} {count}" for code, count in result.history_counts.items()))
+        st.caption(f"Not model inputs: {experimental.EXCLUDED_INPUTS}.")
 
 
 def ask_text(quote: Quote | None) -> str:
@@ -46,6 +113,7 @@ def render_matchup(
     note: str | None = None,
     event: MarketEvent | None = None,
     score: ScoreboardScore | None = None,
+    pilot: tuple[experimental.ExperimentalForecast | None, str | None] = (None, None),
 ) -> None:
     game = matchup.game
     st.caption(f"Tipoff · {eastern_time(game.tipoff)}")
@@ -65,7 +133,7 @@ def render_matchup(
         if score is not None and game.source:
             st.caption(f"Score observed · {eastern_time(game.source.observed_at)}")
 
-    st.header("Win forecast")
+    st.header("Elo Win Forecast")
     forecast = matchup.forecast
     if started:
         st.info("The pregame forecast is no longer shown because the game has started.")
@@ -79,14 +147,11 @@ def render_matchup(
             st.columns(2), (game.away, game.home),
             (forecast.away_win_probability, forecast.home_win_probability),
         ):
-            column.metric(f"{team.label} · model", f"{probability:.1%}".replace(".0%", "%"))
-        home_probability = forecast.home_win_probability
-        if home_probability == 0.5:
-            st.caption("Model favorite · Tie")
-        else:
-            favorite = game.home if home_probability > 0.5 else game.away
-            st.caption(f"Model favorite · {favorite.label}")
+            column.metric(f"{team.label} · model", probability_text(probability))
+        st.caption(favorite_caption(game, forecast))
         st.caption(f"{forecast.model_version} · data cutoff {eastern_time(forecast.cutoff)}")
+
+    render_experimental(game, *pilot, started=started, is_replay=is_replay)
 
     st.header("Kalshi prices")
     if is_replay:
@@ -140,6 +205,8 @@ def render_matchup(
         if forecast and not started and forecast.source:
             st.link_button("View NBA season schedule source", forecast.source.url)
             st.caption(f"Final-score history observed · {eastern_time(forecast.source.observed_at)}")
+            if pilot[0] is not None:
+                st.caption("The experimental forecast uses the same final-score history and cutoff.")
         if market_source:
             st.link_button("View Kalshi event data", market_source.url)
             st.caption(f"Kalshi observation · {eastern_time(market_source.observed_at)}")
@@ -153,7 +220,18 @@ def show_replay() -> None:
         return
     st.badge(f"Replay · {matchup.game.schedule_date:%b %d, %Y}", color="blue")
     st.selectbox("Matchup", [matchup.game.label])
-    render_matchup(matchup, is_replay=True)
+    render_matchup(matchup, is_replay=True, pilot=replay_experimental(matchup))
+
+
+def replay_experimental(matchup: Matchup) -> tuple[experimental.ExperimentalForecast | None, str | None]:
+    frozen, reason = experimental_model()
+    if frozen is None:
+        return None, reason
+    try:
+        schedule = load_saved_schedule(replay.DEFAULT_HISTORY)
+    except DataError as error:
+        return None, f"Forecast unavailable: {error}."
+    return experimental.for_game(frozen, matchup.game, schedule, matchup.forecast, backtest=True)
 
 
 @st.fragment(run_every=LIVE_REFRESH_SECONDS)
@@ -176,11 +254,25 @@ def show_live() -> None:
         note=slate.errors.get(game_id),
         event=slate.events.get(game_id),
         score=slate.scoreboard.scores.get(game_id),
+        pilot=live_experimental(slate, matchup),
     )
     if st.button("Refresh live data"):
         live_slate.clear()
         elo_history.clear()
         st.rerun()
+
+
+def live_experimental(
+    slate: live.LiveSlate, matchup: Matchup,
+) -> tuple[experimental.ExperimentalForecast | None, str | None]:
+    _, reason = experimental_model()
+    game_id = matchup.game.game_id
+    if reason:
+        return None, reason
+    if game_id in slate.experimental:
+        return slate.experimental[game_id], None
+    return None, slate.experimental_issues.get(
+        game_id, "Forecast unavailable: the experimental forecast requires an eligible Elo forecast.")
 
 
 def main() -> None:

@@ -19,6 +19,13 @@ forecast row (with or without Kalshi coverage), and the head-to-head the
 latest row holding both. A later row missing one side never erases an earlier
 valid pair. Each game counts at most once per metric.
 
+Experimental forecast (MM-908). Rows may also carry the MM-902 experimental
+forecast in its own ``experimental_*`` columns with its model version, freeze
+ID, cutoff and missing inputs. It qualifies under the same pregame rules as
+Elo. Elo-versus-experimental results come from :func:`compare_models`, on the
+latest row holding both forecasts per game, and are reported separately from
+market coverage.
+
 Price basis: Kalshi YES ask in cents. The market favorite is the team with the
 higher YES ask; equal asks are a tie and are excluded (and counted). For the
 market Brier score the two asks are normalized to sum to one, removing the
@@ -28,15 +35,19 @@ overround. Prices and model probabilities stay in separate columns.
 from __future__ import annotations
 
 import csv
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict, dataclass, field, fields
 from datetime import date, datetime
 from decimal import Decimal
 import os
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from typing import Iterable, Mapping, Sequence
+from typing import TYPE_CHECKING, Iterable, Mapping, Sequence
 
 from .models import NBA_FINAL, NBA_SCHEDULED, DataError, Game, Matchup, MatchState
+
+
+if TYPE_CHECKING:
+    from .experimental import ExperimentalForecast
 
 
 MODES = ("live", "replay")
@@ -73,6 +84,12 @@ class Observation:
     collection_started_at: datetime | None = None
     forecast_source_url: str | None = None
     forecast_source_observed_at: datetime | None = None
+    experimental_model_version: str | None = None
+    experimental_freeze_id: str | None = None
+    experimental_cutoff: datetime | None = None
+    experimental_away_win_probability: Decimal | None = None
+    experimental_home_win_probability: Decimal | None = None
+    experimental_missing_inputs: str | None = None
 
     def __post_init__(self) -> None:
         if self.mode not in MODES:
@@ -81,7 +98,7 @@ class Observation:
             raise DataError("logged_at and tipoff are required")
         for stamp in (self.logged_at, self.tipoff, self.market_observed_at,
                       self.nba_observed_at, self.forecast_cutoff, self.collection_started_at,
-                      self.forecast_source_observed_at):
+                      self.forecast_source_observed_at, self.experimental_cutoff):
             if stamp is not None and (stamp.tzinfo is None or stamp.utcoffset() is None):
                 raise DataError("observation timestamps need a timezone")
 
@@ -130,6 +147,18 @@ class Observation:
         return self.pregame_issue is None
 
     @property
+    def has_experimental(self) -> bool:
+        """A complete experimental forecast under the same pregame rules as Elo."""
+        if (self.experimental_home_win_probability is None
+                or self.experimental_away_win_probability is None
+                or self.experimental_cutoff is None or self.experimental_cutoff >= self.tipoff
+                or not self.experimental_model_version or not self.experimental_freeze_id):
+            return False
+        if self.mode == "live" and self.experimental_cutoff > self.logged_at:
+            return False
+        return self.pregame_issue is None
+
+    @property
     def is_pregame_market(self) -> bool:
         """Matched, both asks present, observed strictly before tipoff on a valid pregame row."""
         return (
@@ -149,10 +178,12 @@ def observation_from_matchup(
     logged_at: datetime,
     mode: str,
     collection_started_at: datetime | None = None,
+    experimental: "ExperimentalForecast | None" = None,
 ) -> Observation:
     """Convert a gated matchup into one log row without inventing values.
 
     ``logged_at`` must be taken after the reads, ``collection_started_at`` before.
+    ``experimental`` is the MM-908 forecast for the same game, if any.
     """
     game = matchup.game
     away_quote = matchup.quote_for(game.away)
@@ -161,6 +192,10 @@ def observation_from_matchup(
     forecast = matchup.forecast
     if mode == "live" and not game.is_pregame(logged_at):
         forecast = None
+        experimental = None
+    if experimental is not None and experimental.forecast.game_id != game.game_id:
+        raise DataError("the experimental forecast belongs to a different game")
+    pilot = experimental.forecast if experimental else None
     history_source = forecast.source if forecast else None
     return Observation(
         logged_at=logged_at,
@@ -189,19 +224,31 @@ def observation_from_matchup(
         collection_started_at=collection_started_at,
         forecast_source_url=history_source.url if history_source else None,
         forecast_source_observed_at=history_source.observed_at if history_source else None,
+        experimental_model_version=pilot.model_version if pilot else None,
+        experimental_freeze_id=experimental.freeze_id if experimental else None,
+        experimental_cutoff=pilot.cutoff if pilot else None,
+        experimental_away_win_probability=pilot.away_win_probability if pilot else None,
+        experimental_home_win_probability=pilot.home_win_probability if pilot else None,
+        experimental_missing_inputs=(
+            ";".join(f"{key}={reason}" for key, reason in sorted(experimental.missing.items()))
+            if experimental else None),
     )
 
 
 # --- CSV -----------------------------------------------------------------
 
 COLUMNS = tuple(f.name for f in fields(Observation))
-# Both older formats remain readable. Newly appended columns are blank for old rows.
-COLLECTION_COLUMNS = COLUMNS[:-2]
+# Older formats remain readable and are upgraded on append. New columns are blank for old rows.
+EXPERIMENTAL_COLUMNS = tuple(name for name in COLUMNS if name.startswith("experimental_"))
+SOURCE_COLUMNS = COLUMNS[:-len(EXPERIMENTAL_COLUMNS)]
+COLLECTION_COLUMNS = SOURCE_COLUMNS[:-2]
 LEGACY_COLUMNS = COLLECTION_COLUMNS[:-1]
-_SUPPORTED_HEADERS = (LEGACY_COLUMNS, COLLECTION_COLUMNS, COLUMNS)
+_OLDER_HEADERS = (LEGACY_COLUMNS, COLLECTION_COLUMNS, SOURCE_COLUMNS)
+_SUPPORTED_HEADERS = (*_OLDER_HEADERS, COLUMNS)
 _DATETIMES = {"logged_at", "tipoff", "market_observed_at", "nba_observed_at", "forecast_cutoff",
-              "collection_started_at", "forecast_source_observed_at"}
-_DECIMALS = {"away_ask_cents", "home_ask_cents", "away_win_probability", "home_win_probability"}
+              "collection_started_at", "forecast_source_observed_at", "experimental_cutoff"}
+_DECIMALS = {"away_ask_cents", "home_ask_cents", "away_win_probability", "home_win_probability",
+             "experimental_away_win_probability", "experimental_home_win_probability"}
 
 
 def _cell(value: object) -> str:
@@ -246,7 +293,7 @@ def _upgrade_and_append(path: Path, observations: Iterable[Observation]) -> None
             temporary_path = Path(upgraded.name)
             reader = csv.reader(original)
             previous_header = tuple(next(reader, []))
-            if previous_header not in (LEGACY_COLUMNS, COLLECTION_COLUMNS):
+            if previous_header not in _OLDER_HEADERS:
                 raise DataError(f"{path} changed while opening it for migration")
             writer = csv.writer(upgraded)
             writer.writerow(COLUMNS)
@@ -289,7 +336,7 @@ def append_observations(path: Path, observations: Iterable[Observation]) -> int:
         if not new_file:
             with path.open(newline="", encoding="utf-8") as handle:
                 header = tuple(next(csv.reader(handle), []))
-            if header in (LEGACY_COLUMNS, COLLECTION_COLUMNS):
+            if header in _OLDER_HEADERS:
                 _upgrade_and_append(path, rows)
                 return len(rows)
             if header != COLUMNS:
@@ -354,6 +401,7 @@ class Samples:
     forecast: dict[str, Observation]
     paired: dict[str, Observation]
     replay_rows_skipped: int
+    models: dict[str, Observation] = field(default_factory=dict)  # Elo and experimental together
 
     @property
     def game_ids(self) -> set[str]:
@@ -379,6 +427,7 @@ def select_samples(observations: Sequence[Observation], *, include_replay: bool 
     market: dict[str, Observation] = {}
     forecast: dict[str, Observation] = {}
     paired: dict[str, Observation] = {}
+    models: dict[str, Observation] = {}
     replay_skipped = 0
     for row in observations:
         if row.mode == "replay" and not include_replay:
@@ -391,7 +440,9 @@ def select_samples(observations: Sequence[Observation], *, include_replay: bool 
             _keep_latest(forecast, row, _forecast_key)
         if has_market and has_forecast:
             _keep_latest(paired, row, _market_key)
-    return Samples(market, forecast, paired, replay_skipped)
+        if has_forecast and row.has_experimental:
+            _keep_latest(models, row, _forecast_key)
+    return Samples(market, forecast, paired, replay_skipped, models)
 
 
 def market_favorite(row: Observation) -> str | None:
@@ -587,6 +638,83 @@ def evaluate(
         head_to_head_market_correct=h2h_market,
     )
     return summary, results
+
+
+@dataclass(frozen=True)
+class ModelComparison:
+    """Elo versus the experimental forecast on identical rows, games and cutoffs."""
+
+    games_with_both: int
+    resolved: int
+    elo_correct: int
+    elo_ties: int
+    experimental_correct: int
+    experimental_ties: int
+    elo_brier: Decimal | None
+    experimental_brier: Decimal | None
+    experimental_versions: tuple[str, ...]
+
+    def lines(self) -> list[str]:
+        def rate(correct: int) -> str:
+            return f"{correct}/{self.resolved}" if self.resolved else "0/0"
+
+        def brier(value: Decimal | None) -> str:
+            return f"{value:.4f}" if value is not None else "n/a"
+
+        versions = ", ".join(self.experimental_versions) or "none"
+        return [
+            f"Elo vs experimental ({versions}): {self.games_with_both} games with both forecasts "
+            f"in one pregame observation; resolved {self.resolved}",
+            f"  Favorite won: Elo {rate(self.elo_correct)} (ties {self.elo_ties}), experimental "
+            f"{rate(self.experimental_correct)} (ties {self.experimental_ties}); Brier: Elo "
+            f"{brier(self.elo_brier)}, experimental {brier(self.experimental_brier)} (n={self.resolved})",
+            "  Reported separately from market coverage. The experimental model is not promoted.",
+        ]
+
+
+def _favorite(home_code: str, away_code: str, home_probability: Decimal) -> str | None:
+    if home_probability == HALF:
+        return None
+    return home_code if home_probability > HALF else away_code
+
+
+def compare_models(
+    observations: Sequence[Observation],
+    outcomes: Mapping[str, Outcome],
+    *,
+    include_replay: bool = False,
+) -> ModelComparison:
+    """Score Elo and the experimental forecast on the latest row holding both, per game."""
+    chosen = select_samples(observations, include_replay=include_replay).models
+    resolved = elo_ok = elo_ties = exp_ok = exp_ties = 0
+    elo_sq: list[Decimal] = []
+    exp_sq: list[Decimal] = []
+    for game_id, row in chosen.items():
+        winner = _winner(outcomes, row)
+        if winner is None:
+            continue
+        resolved += 1
+        home_won = Decimal(1) if winner == row.home_code else Decimal(0)
+        for probability, squares in ((row.home_win_probability, elo_sq),
+                                     (row.experimental_home_win_probability, exp_sq)):
+            squares.append((probability - home_won) ** 2)
+        elo_pick = _favorite(row.home_code, row.away_code, row.home_win_probability)
+        exp_pick = _favorite(row.home_code, row.away_code, row.experimental_home_win_probability)
+        elo_ties += elo_pick is None
+        exp_ties += exp_pick is None
+        elo_ok += elo_pick == winner
+        exp_ok += exp_pick == winner
+    return ModelComparison(
+        games_with_both=len(chosen),
+        resolved=resolved,
+        elo_correct=elo_ok,
+        elo_ties=elo_ties,
+        experimental_correct=exp_ok,
+        experimental_ties=exp_ties,
+        elo_brier=sum(elo_sq) / len(elo_sq) if elo_sq else None,
+        experimental_brier=sum(exp_sq) / len(exp_sq) if exp_sq else None,
+        experimental_versions=tuple(sorted({row.experimental_model_version for row in chosen.values()})),
+    )
 
 
 def write_results(path: Path, results: Iterable[GameResult]) -> None:
