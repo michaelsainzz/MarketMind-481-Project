@@ -23,9 +23,12 @@ from marketmind_dashboard.forecast_evaluation import (
     DEFAULT_MIN_BIN_COUNT,
     DEFAULT_N_BINS,
     PROB_SUM_TOLERANCE,
+    UNCERTAINTY_ASSUMPTIONS,
     align_paired_forecasts,
     compare_forecasts,
+    compare_formal_experiments,
     evaluate_forecasts,
+    evaluate_formal_experiment,
     validate_forecast,
     validate_probability,
 )
@@ -726,6 +729,310 @@ class EdgeCasesAndContractsTests(unittest.TestCase):
         self.assertEqual(comp.paired_accuracy_ties_excluded, 2)
         self.assertEqual(comp.mcnemar_games, 0)
         self.assertEqual(comp.paired_b.accuracy_games, 2)
+
+
+class ReviewFindingsRegressionTests(unittest.TestCase):
+    def test_finding_1_paired_accuracy_on_identical_non_tied_cohort(self):
+        # Case 1A: 5 paired games with disjoint 0.5 ties.
+        # paired_a.accuracy = 2/3, paired_b.accuracy = 3/4 (old delta would be +1/12),
+        # while the identical non-tied McNemar cohort (G1, G2) gives 1.0 vs 0.5 (delta -0.5).
+        forecasts_a = [
+            _forecast("G1", "0.8", model_version="model-a"),
+            _forecast("G2", "0.8", model_version="model-a"),
+            _forecast("G3", "0.5", model_version="model-a"),
+            _forecast("G4", "0.5", model_version="model-a"),
+            _forecast("G5", "0.2", model_version="model-a"),
+        ]
+        forecasts_b = [
+            _forecast("G1", "0.7", model_version="model-b"),
+            _forecast("G2", "0.3", model_version="model-b"),
+            _forecast("G3", "0.8", model_version="model-b"),
+            _forecast("G4", "0.8", model_version="model-b"),
+            _forecast("G5", "0.5", model_version="model-b"),
+        ]
+        outcomes = {f"G{i}": _outcome(f"G{i}", home_won=True) for i in range(1, 6)}
+
+        ab = compare_forecasts(forecasts_a, forecasts_b, outcomes)
+        self.assertAlmostEqual(ab.paired_a.accuracy, 2 / 3, places=15)
+        self.assertAlmostEqual(ab.paired_b.accuracy, 3 / 4, places=15)
+        self.assertEqual(ab.mcnemar_games, 2)
+        self.assertEqual(ab.paired_accuracy_ties_excluded, 3)
+        self.assertAlmostEqual(ab.paired_accuracy_a, 1.0, places=15)
+        self.assertAlmostEqual(ab.paired_accuracy_b, 0.5, places=15)
+        self.assertAlmostEqual(ab.accuracy_delta, -0.5, places=15)
+
+        ba = compare_forecasts(forecasts_b, forecasts_a, outcomes)
+        self.assertAlmostEqual(ba.paired_accuracy_a, 0.5, places=15)
+        self.assertAlmostEqual(ba.paired_accuracy_b, 1.0, places=15)
+        self.assertAlmostEqual(ba.accuracy_delta, 0.5, places=15)
+
+        # Case 1B: 2 paired games with disjoint 0.5 ties -> mcnemar_games == 0.
+        disjoint = compare_forecasts(
+            [_forecast("G1", "0.5", model_version="a"), _forecast("G2", "0.8", model_version="a")],
+            [_forecast("G1", "0.8", model_version="b"), _forecast("G2", "0.5", model_version="b")],
+            {"G1": _outcome("G1", home_won=True), "G2": _outcome("G2", home_won=True)},
+        )
+        self.assertEqual(disjoint.mcnemar_games, 0)
+        self.assertEqual(disjoint.paired_accuracy_ties_excluded, 2)
+        self.assertIsNone(disjoint.paired_accuracy_a)
+        self.assertIsNone(disjoint.paired_accuracy_b)
+        self.assertIsNone(disjoint.accuracy_delta)
+
+    def test_finding_2_strict_pregame_tipoff_and_formal_experiment_guards(self):
+        # Case 2A: guards on require_pregame_tipoff and formal experiment entry points.
+        g1 = _game("G1", "BOS", "LAL")
+        g2 = _game("G2", "NYK", "MIA")
+        f_a = [_forecast("G1", "0.7", model_version="model-a"), _forecast("G2", "0.4", model_version="model-a")]
+        f_b = [_forecast("G1", "0.6", model_version="model-b"), _forecast("G2", "0.3", model_version="model-b")]
+        outcomes = {
+            "G1": _outcome("G1", "BOS", "LAL", home_won=True),
+            "G2": _outcome("G2", "NYK", "MIA", home_won=False),
+        }
+
+        for bad_flag in (1, "yes"):
+            with self.assertRaises(DataError):
+                evaluate_forecasts(f_a, outcomes, expected_games=[g1, g2], require_pregame_tipoff=bad_flag)  # type: ignore[arg-type]
+            with self.assertRaises(DataError):
+                align_paired_forecasts(f_a, f_b, outcomes, expected_games=[g1, g2], require_pregame_tipoff=bad_flag)  # type: ignore[arg-type]
+            with self.assertRaises(DataError):
+                compare_forecasts(f_a, f_b, outcomes, expected_games=[g1, g2], require_pregame_tipoff=bad_flag)  # type: ignore[arg-type]
+
+        for bad_cohort in (None, [], {}, ["G1", "G2"], [g1, "G2"]):
+            with self.assertRaises(DataError):
+                evaluate_forecasts(f_a, outcomes, expected_games=bad_cohort, require_pregame_tipoff=True)
+            with self.assertRaises(DataError):
+                align_paired_forecasts(f_a, f_b, outcomes, expected_games=bad_cohort, require_pregame_tipoff=True)
+            with self.assertRaises(DataError):
+                compare_forecasts(f_a, f_b, outcomes, expected_games=bad_cohort, require_pregame_tipoff=True)
+            with self.assertRaises(DataError):
+                evaluate_formal_experiment(f_a, outcomes, expected_games=bad_cohort)  # type: ignore[arg-type]
+            with self.assertRaises(DataError):
+                compare_formal_experiments(f_a, f_b, outcomes, expected_games=bad_cohort)  # type: ignore[arg-type]
+
+        with self.assertRaises(DataError):
+            evaluate_forecasts(
+                f_a,
+                outcomes,
+                expected_games=[g1, g2],
+                enforce_pregame_cutoff=False,
+                require_pregame_tipoff=True,
+            )
+        with self.assertRaises(DataError):
+            compare_forecasts(
+                f_a,
+                f_b,
+                outcomes,
+                expected_games=[g1, g2],
+                enforce_pregame_cutoff=False,
+                require_pregame_tipoff=True,
+            )
+
+        # cutoff == tipoff and cutoff > tipoff rejected in formal experiment; recorded as not_pregame_cutoff when strict=False.
+        for bad_cutoff in (BASE_TIPOFF, BASE_TIPOFF + timedelta(minutes=5)):
+            late_forecasts = [_forecast("G1", "0.7", cutoff=bad_cutoff, model_version="model-a")]
+            with self.assertRaises(DataError):
+                evaluate_formal_experiment(late_forecasts, {"G1": outcomes["G1"]}, expected_games=[g1])
+            with self.assertRaises(DataError):
+                compare_formal_experiments(
+                    late_forecasts,
+                    [_forecast("G1", "0.6", model_version="model-b")],
+                    {"G1": outcomes["G1"]},
+                    expected_games=[g1],
+                )
+            non_strict = evaluate_forecasts(
+                late_forecasts,
+                {"G1": outcomes["G1"]},
+                expected_games=[g1],
+                strict=False,
+                require_pregame_tipoff=True,
+            )
+            self.assertEqual(non_strict.coverage.invalid_predictions, 1)
+            self.assertEqual(non_strict.coverage.evaluated_games, 0)
+            self.assertEqual(
+                {(e.game_id, e.reason) for e in non_strict.coverage.exclusions},
+                {("G1", "not_pregame_cutoff")},
+            )
+
+        # Mixed versions, unresolved outcomes, and alignment mismatches rejected in formal experiments.
+        with self.assertRaises(DataError):
+            evaluate_formal_experiment(
+                [_forecast("G1", "0.7", model_version="v1"), _forecast("G2", "0.4", model_version="v2")],
+                outcomes,
+                expected_games=[g1, g2],
+            )
+        with self.assertRaises(DataError):
+            evaluate_formal_experiment(f_a, {"G1": outcomes["G1"]}, expected_games=[g1, g2])
+        with self.assertRaises(DataError):
+            compare_formal_experiments(
+                [_forecast("G1", "0.7", model_version="a")],
+                f_b,
+                outcomes,
+                expected_games=[g1, g2],
+            )
+        with self.assertRaises(DataError):
+            compare_formal_experiments(
+                f_a,
+                [
+                    _forecast("G1", "0.6", cutoff=BASE_CUTOFF - timedelta(minutes=10), model_version="model-b"),
+                    _forecast("G2", "0.3", model_version="model-b"),
+                ],
+                outcomes,
+                expected_games=[g1, g2],
+            )
+
+    def test_finding_2_formal_experiment_oracle(self):
+        # Case 2B: 2-game valid formal experiment oracle with zero-SE constant differences.
+        g1 = _game("G1", "BOS", "LAL")
+        g2 = _game("G2", "NYK", "MIA")
+        forecasts_a = [
+            _forecast("G1", "0.8", model_version="model-a"),
+            _forecast("G2", "0.2", model_version="model-a"),
+        ]
+        forecasts_b = [
+            _forecast("G1", "0.6", model_version="model-b"),
+            _forecast("G2", "0.4", model_version="model-b"),
+        ]
+        outcomes = {
+            "G1": _outcome("G1", "BOS", "LAL", home_won=True),
+            "G2": _outcome("G2", "NYK", "MIA", home_won=False),
+        }
+
+        single = evaluate_formal_experiment(forecasts_a, outcomes, expected_games=[g1, g2])
+        self.assertEqual(single.model_version, "model-a")
+        self.assertEqual(single.coverage.evaluated_games, 2)
+        self.assertEqual(single.accuracy, 1.0)
+        self.assertAlmostEqual(single.brier_score, 0.04, places=15)
+        self.assertAlmostEqual(single.log_loss, -math.log(0.8), places=15)
+        self.assertAlmostEqual(single.calibration.ece, 0.2, places=15)
+        self.assertAlmostEqual(single.calibration.mce, 0.2, places=15)
+        self.assertAlmostEqual(single.calibration.calibration_bias, 0.0, places=15)
+
+        comp = compare_formal_experiments(
+            forecasts_a,
+            forecasts_b,
+            outcomes,
+            expected_games=[g1, g2],
+            bootstrap_samples=50,
+            bootstrap_seed=DEFAULT_BOOTSTRAP_SEED,
+        )
+        self.assertEqual(comp.alignment.paired_games, ("G1", "G2"))
+        self.assertAlmostEqual(comp.paired_a.brier_score, 0.04, places=15)
+        self.assertAlmostEqual(comp.paired_b.brier_score, 0.16, places=15)
+        self.assertAlmostEqual(comp.brier_delta, 0.12, places=15)
+        expected_ll_delta = -math.log(0.6) - (-math.log(0.8))
+        self.assertAlmostEqual(comp.log_loss_delta, expected_ll_delta, places=15)
+        self.assertEqual(
+            (comp.both_correct, comp.both_wrong, comp.a_only_correct, comp.b_only_correct,
+             comp.mcnemar_games, comp.paired_accuracy_ties_excluded),
+            (2, 0, 0, 0, 2, 0),
+        )
+        self.assertAlmostEqual(comp.paired_accuracy_a, 1.0, places=15)
+        self.assertAlmostEqual(comp.paired_accuracy_b, 1.0, places=15)
+        self.assertAlmostEqual(comp.accuracy_delta, 0.0, places=15)
+
+        self.assertAlmostEqual(comp.brier_uncertainty.mean_diff, 0.12, places=15)
+        self.assertAlmostEqual(comp.brier_uncertainty.se, 0.0, places=15)
+        self.assertAlmostEqual(comp.brier_uncertainty.ci_lower, 0.12, places=15)
+        self.assertAlmostEqual(comp.brier_uncertainty.ci_upper, 0.12, places=15)
+        self.assertAlmostEqual(comp.brier_uncertainty.bootstrap_ci_lower, 0.12, places=15)
+        self.assertAlmostEqual(comp.brier_uncertainty.bootstrap_ci_upper, 0.12, places=15)
+
+        self.assertAlmostEqual(comp.log_loss_uncertainty.mean_diff, expected_ll_delta, places=15)
+        self.assertAlmostEqual(comp.log_loss_uncertainty.se, 0.0, places=15)
+        self.assertAlmostEqual(comp.log_loss_uncertainty.ci_lower, expected_ll_delta, places=15)
+        self.assertAlmostEqual(comp.log_loss_uncertainty.ci_upper, expected_ll_delta, places=15)
+
+    def test_finding_3_mixed_model_versions_guard_and_opt_in(self):
+        # Case 3A: mixed model_version raises DataError by default even with strict=False and unresolved second version.
+        mixed_with_unresolved = [
+            _forecast("G1", "0.7", model_version="v1"),
+            _forecast("G2", "0.6", model_version="v2"),
+        ]
+        outcomes_partial = {"G1": _outcome("G1", home_won=True)}
+        outcomes_full = {"G1": _outcome("G1", home_won=True), "G2": _outcome("G2", home_won=False)}
+        clean_b = [
+            _forecast("G1", "0.6", model_version="b"),
+            _forecast("G2", "0.5", model_version="b"),
+        ]
+
+        with self.assertRaises(DataError):
+            evaluate_forecasts(mixed_with_unresolved, outcomes_partial, strict=False)
+        with self.assertRaises(DataError):
+            align_paired_forecasts(mixed_with_unresolved, clean_b, outcomes_partial, strict=False)
+        with self.assertRaises(DataError):
+            compare_forecasts(mixed_with_unresolved, clean_b, outcomes_partial, strict=False)
+        with self.assertRaises(DataError):
+            compare_forecasts(clean_b, mixed_with_unresolved, outcomes_full, strict=False)
+
+        for bad_bool in (1, "true"):
+            with self.assertRaises(DataError):
+                evaluate_forecasts(mixed_with_unresolved, outcomes_full, allow_mixed_versions=bad_bool)  # type: ignore[arg-type]
+            with self.assertRaises(DataError):
+                align_paired_forecasts(mixed_with_unresolved, clean_b, outcomes_full, allow_mixed_versions=bad_bool)  # type: ignore[arg-type]
+            with self.assertRaises(DataError):
+                compare_forecasts(mixed_with_unresolved, clean_b, outcomes_full, allow_mixed_versions=bad_bool)  # type: ignore[arg-type]
+
+        # Case 3B: excluded unexpected/invalid/duplicate rows with different versions do not fail under strict=False.
+        g1 = _game("G1", "BOS", "LAL")
+        g2 = _game("G2", "NYK", "MIA")
+        g3 = _game("G3", "CHI", "DET")
+        rows_with_excluded = [
+            _forecast("G1", "0.7", model_version="v1"),
+            _forecast("G2", "0.6", cutoff=BASE_TIPOFF, model_version="v2"),
+            _forecast("G3", "0.6", model_version="v1"),
+            _forecast("G3", "0.65", model_version="v2"),
+            _forecast("G_UNEXPECTED", "0.8", model_version="v3"),
+        ]
+        rep_clean = evaluate_forecasts(
+            rows_with_excluded,
+            {
+                "G1": _outcome("G1", "BOS", "LAL", home_won=True),
+                "G2": _outcome("G2", "NYK", "MIA", home_won=True),
+                "G3": _outcome("G3", "CHI", "DET", home_won=True),
+            },
+            expected_games=[g1, g2, g3],
+            strict=False,
+        )
+        self.assertEqual(rep_clean.model_version, "v1")
+        self.assertEqual(rep_clean.coverage.duplicate_game_ids, 1)
+        self.assertEqual(rep_clean.coverage.invalid_predictions, 1)
+        self.assertEqual(rep_clean.coverage.unexpected_predictions, 1)
+        self.assertEqual(rep_clean.coverage.evaluated_games, 1)
+
+        # Case 3C: allow_mixed_versions=True scores combined predictions with model_version=None.
+        rep_mixed = evaluate_forecasts(
+            mixed_with_unresolved,
+            outcomes_full,
+            allow_mixed_versions=True,
+        )
+        self.assertIsNone(rep_mixed.model_version)
+        self.assertEqual(rep_mixed.accuracy, 0.5)
+        self.assertAlmostEqual(rep_mixed.brier_score, 0.225, places=15)
+        self.assertAlmostEqual(rep_mixed.log_loss, (-math.log(0.7) - math.log(0.4)) / 2, places=15)
+
+    def test_finding_4_uncertainty_assumptions_documented_and_attached(self):
+        self.assertIsInstance(UNCERTAINTY_ASSUMPTIONS, tuple)
+        self.assertGreaterEqual(len(UNCERTAINTY_ASSUMPTIONS), 5)
+        joined = " ".join(UNCERTAINTY_ASSUMPTIONS).lower()
+        self.assertIn("i.i.d.", joined)
+        self.assertIn("student-t", joined)
+        self.assertIn("bootstrap", joined)
+        self.assertIn("team", joined)
+        self.assertIn("nba-elo-v1", joined)
+
+        f_a = [_forecast("G1", "0.8", model_version="a"), _forecast("G2", "0.3", model_version="a")]
+        f_b = [_forecast("G1", "0.7", model_version="b"), _forecast("G2", "0.4", model_version="b")]
+        outcomes = {"G1": _outcome("G1", home_won=True), "G2": _outcome("G2", home_won=False)}
+
+        rep1 = compare_forecasts(f_a, f_b, outcomes, bootstrap_samples=40)
+        rep2 = compare_forecasts(f_a, f_b, outcomes, bootstrap_samples=40)
+        self.assertEqual(rep1, rep2)
+        self.assertEqual(rep1.brier_uncertainty.assumptions, UNCERTAINTY_ASSUMPTIONS)
+        self.assertEqual(rep1.log_loss_uncertainty.assumptions, UNCERTAINTY_ASSUMPTIONS)
+
+        zero_rep = compare_forecasts([], [], {})
+        self.assertEqual(zero_rep.brier_uncertainty.assumptions, UNCERTAINTY_ASSUMPTIONS)
+        self.assertEqual(zero_rep.log_loss_uncertainty.assumptions, UNCERTAINTY_ASSUMPTIONS)
 
 
 if __name__ == "__main__":
