@@ -190,6 +190,28 @@ verified mapping before joining forecasts or outcomes across
 these namespaces. The training cohort remains subject to the verified
 complete-season and cutoff acceptance criteria in [MM-901](tasks/MM-901.md).
 
+## December 3, 2026 — MM-902-B: keep the model, revise calibration measurement
+
+Retain the frozen full model as experimental. Neither the prespecified
+season-phase test nor the exploratory development comparisons justify a
+new model version. The 2025–26 holdout missed the published calibration
+gate. The reanalysis reproduces that result and describes its uncertainty.
+It does not establish which effects explain the binned ECE gap.
+
+The `mm-902-b-calibration-v2` protocol retains the MM-902 skill gates and
+shared eligible cohort. It screens global logit-linear calibration using
+point-estimate bands for the intercept [−0.20, 0.20] and slope [0.75, 1.33].
+A pass cannot certify local calibration or justify promotion. ECE and its
+intervals are descriptive in v2. The 0.8% false-fail simulation result
+assumes fixed predictions from one development fold and independent
+Bernoulli outcomes under a calibrated logit-linear map.
+
+V2 was written after the post-hoc v1 result was known. The full 2026–27
+regular season is the first independent test of v2, evaluated once
+after it ends using the frozen model. Phase 2 can investigate season drift,
+early-season Elo carry-over and local calibration on larger independent
+samples. See [MM-902-B](tasks/MM-902-B.md).
+
 ## December 4, 2026 — MM-908 serves the MM-902 model as an experimental pilot
 
 Dustin asked to design and integrate MM-908 now; the team treats task
