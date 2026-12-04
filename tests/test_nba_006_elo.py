@@ -155,7 +155,7 @@ class EloIntegrationTest(unittest.TestCase):
             patch.object(live, "utc_now", return_value=CUTOFF),
         ):
             app = AppTest.from_file(str(APP)).run()
-            app.radio[0].set_value("Live today").run()
+            app.sidebar.radio[0].set_value("Live today").run()
         self.assertFalse(app.exception)
         metrics = {metric.label: metric.value for metric in app.metric}
         self.assertEqual(metrics["Cleveland Cavaliers"], "55¢")

@@ -1,13 +1,16 @@
 """Run with `python -m streamlit run app.py` from the repository root."""
 
 from datetime import datetime
+from decimal import Decimal
 import os
 from typing import Mapping
 from zoneinfo import ZoneInfo
 
 import streamlit as st
 
-from marketmind_dashboard import experimental, kalshi, live, market_comparison as mc, presentation, replay
+from marketmind_dashboard import (
+    experimental, kalshi, live, market_comparison as mc, paper_preview as pp, presentation, replay,
+)
 from marketmind_dashboard.matching import current_quotes
 from marketmind_dashboard.models import DataError, Forecast, Game, MarketEvent, Matchup, MatchState, Quote
 from marketmind_dashboard.nba import Schedule, ScoreboardScore, fetch_schedule
@@ -206,7 +209,10 @@ def render_matchup(
     if market_source:
         market_box.caption(f"Kalshi observation · {eastern_time(market_source.observed_at)}")
 
-    render_comparison(matchup, pilot, is_replay=is_replay, started=started, now=now, decision=decision)
+    comparison, decision_issue = (None, None) if started else comparison_for(
+        matchup, pilot, is_replay=is_replay, now=now, decision=decision)
+    render_paper_preview(game, comparison, started=started)
+    render_comparison(comparison, decision_issue, is_replay=is_replay, started=started)
 
     with st.expander("Sources"):
         if game.source:
@@ -244,20 +250,19 @@ def age_text(age) -> str:
     return f"{seconds} s" if seconds < 120 else f"{seconds // 60} min {seconds % 60} s"
 
 
-def render_comparison(
+def comparison_for(
     matchup: Matchup,
     pilot: tuple[experimental.ExperimentalForecast | None, str | None],
     *,
     is_replay: bool,
-    started: bool,
     now: datetime,
     decision: tuple[datetime | None, str | None] = (None, None),
-) -> None:
-    """MM-908-A: each team's two forecasts beside its own YES ask. Read-only; no recommendation."""
-    st.header("Compare forecasts with Kalshi")
-    if started:
-        st.info("Withdrawn: forecast-to-price comparisons are pregame only and the game has started.")
-        return
+) -> tuple[mc.Comparison, str | None]:
+    """The MM-908-A comparison for this render, plus any unusable saved decision time.
+
+    Computed once per render so the paper preview and the comparison share the
+    same clock, quote eligibility and timestamp checks.
+    """
     game = matchup.game
     result, pilot_issue = pilot
     statistical = result.forecast if result is not None else None
@@ -266,7 +271,6 @@ def render_comparison(
     if not is_replay:
         when = now
     elif decision_issue:
-        st.warning(decision_issue)
         when = None
     else:
         when = mc.replay_comparison_time(game, quotes.values(), (matchup.forecast, statistical),
@@ -277,6 +281,116 @@ def render_comparison(
         elo_issue=matchup.forecast_issue, experimental_issue=pilot_issue,
         market_issue=None if matchup.state is MatchState.MATCHED else matchup.detail,
     )
+    return comparison, decision_issue
+
+
+PAPER_SELECTION_KEY = "paper_selection"
+PAPER_GAME_KEY = "paper_selection_game"
+NEITHER = "Neither"
+
+
+def eligible_quotes(comparison: mc.Comparison) -> dict[str, Quote]:
+    """Teams whose YES ask passed every MM-908-A quote and timing check, keyed by team code."""
+    if comparison.issue:
+        return {}
+    return {row.team.code: row.quote for row in comparison.rows
+            if row.quote is not None and row.quote_issue is None}
+
+
+def probability_or_unavailable(value) -> str:
+    return "unavailable" if value is None else mc.format_probability(value)
+
+
+def render_paper_preview(game: Game, comparison: mc.Comparison | None, *, started: bool) -> None:
+    """MM-908-B: one hypothetical budget at each team's own ask. Read-only; nothing is saved."""
+    st.subheader("Paper budget preview")  # below the MM-909 panels; not an st.header (order stays fixed)
+    eligible = {} if started or comparison is None else eligible_quotes(comparison)
+    # Start on Neither, and clear the selection on a matchup change or eligibility loss,
+    # before any early return so a withdrawn or empty preview also clears it.
+    options = [NEITHER] + [team.code for team in (game.away, game.home) if team.code in eligible]
+    if (st.session_state.get(PAPER_GAME_KEY) != game.game_id
+            or st.session_state.get(PAPER_SELECTION_KEY) not in options):
+        st.session_state[PAPER_SELECTION_KEY] = NEITHER
+    st.session_state[PAPER_GAME_KEY] = game.game_id
+    if started or comparison is None:
+        st.info("Withdrawn: the paper preview is pregame only and the game has started.")
+        return
+    if not eligible:
+        reason = comparison.issue or "; ".join(
+            f"{row.team.code}: {row.quote_issue}" for row in comparison.rows if row.quote_issue)
+        st.info(f"No paper preview: no eligible YES ask. {reason}")
+        return
+
+    st.caption("Illustrates committing one budget to either team's YES contract at its observed ask. "
+               "The two cards are alternatives, not a combined spend. Nothing is saved, reserved or ordered.")
+    budget_column, _ = st.columns([1, 2])
+    text = budget_column.text_input("Paper budget (USD)", value=pp.DEFAULT_BUDGET, key="paper_budget")
+    try:
+        budget = pp.parse_budget(text)
+    except pp.BudgetError as error:
+        st.error(str(error))
+        return
+
+    selected = st.radio("Preview selection", options, key=PAPER_SELECTION_KEY, horizontal=True,
+                        help="Highlights one card for comparison. Selecting has no other effect.")
+
+    rows = {row.team.code: row for row in comparison.rows}
+    for column, team in zip(st.columns(2, gap="medium"), (game.away, game.home)):
+        with column, st.container(border=True, key=f"mm-paper-{team.code.lower()}"):
+            row = rows[team.code]
+            st.markdown(f"**{team.label}**")
+            if team.code not in eligible:
+                st.caption(f"Scenario unavailable: {row.quote_issue or 'no eligible YES ask'}.")
+                continue
+            if selected == team.code:
+                st.badge("Selected for preview", color="gray")  # blue means Elo in the MM-909 theme
+            quote = eligible[team.code]
+            card = pp.card_text(budget, team, quote)  # everything formatted before drawing
+            if card is None:
+                st.caption(f"Scenario unavailable: {pp.OUT_OF_RANGE}.")
+                continue
+            st.markdown(f"YES ask **{card.ask}** · observed {eastern_time(quote.observed_at)}")
+            st.markdown(f"Win rate needed to break even before fees: **{card.break_even}** · "
+                        f"Elo {probability_or_unavailable(row.elo.probability)} · "
+                        f"Experimental {probability_or_unavailable(row.experimental.probability)}")
+            st.markdown(f"**Whole contracts** · {card.contracts}")
+            st.markdown(f"**Amount at risk** ({pp.BEFORE_FEES.lower()}) · {card.at_risk}")
+            # Outcomes stacked, each figure on one line, so they stay readable in a narrow card.
+            with st.container(border=True, key=f"mm-paper-{team.code.lower()}-win"):
+                st.markdown(f"**If {team.code} wins** · _{pp.BEFORE_FEES.lower()}_  \n"
+                            f"Payout if they win · **{card.payout_if_win}**  \n"
+                            f"Profit if they win · **{card.profit_if_win}**")
+            with st.container(border=True, key=f"mm-paper-{team.code.lower()}-lose"):
+                st.markdown(f"**If {team.code} loses** · _{pp.BEFORE_FEES.lower()}_  \n"
+                            f"Payout if they lose · **{card.payout_if_lose}**  \n"
+                            f"Loss if they lose · **{card.loss_if_lose}**")
+            st.markdown(f"**Cash left unspent** · {card.unspent}")
+            st.caption(card.note)
+
+    st.caption("Before fees and slippage: costs reduce any payout, and quotes can change before a fill. "
+               "Each card uses one quoted price with no assumption about deeper prices. "
+               "Figures are rounded to the cent for display. A large payout alone says little about "
+               "whether the team's chance is high enough for the price; the comparison below shows "
+               "each model's gross edge. The experimental estimate missed the MM-902 holdout "
+               "calibration gate, and its live calibration is unmeasured. "
+               "This preview is not a recommendation and does not project realized returns.")
+
+
+def render_comparison(
+    comparison: mc.Comparison | None,
+    decision_issue: str | None,
+    *,
+    is_replay: bool,
+    started: bool,
+) -> None:
+    """MM-908-A: each team's two forecasts beside its own YES ask. Read-only; no recommendation."""
+    st.header("Compare forecasts with Kalshi")
+    if started or comparison is None:
+        st.info("Withdrawn: forecast-to-price comparisons are pregame only and the game has started.")
+        return
+    if decision_issue:
+        st.warning(decision_issue)
+    when = comparison.comparison_time
     if when is not None:
         label = "Historical comparison time" if is_replay else "Compared at"
         st.caption(f"{label} · {eastern_time(when)}")
