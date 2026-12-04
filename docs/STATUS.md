@@ -19,14 +19,15 @@ criteria. The December 8 course release remains Phase 0.
 | [MM-902-B](tasks/MM-902-B.md) | Calibration diagnostics and protocol | MM-902, MM-901 private bundle | Complete in [PR #20](https://github.com/michaelsainzz/MarketMind-481-Project/pull/20) (`a27865a`). Diagnostic rework preserves the frozen model and original holdout. The proposed v2 screen covers global calibration. |
 | [MM-908](tasks/MM-908.md) | Experimental forecast alongside Elo and Kalshi, with paired export | NBA-004, NBA-006, MM-902 | Complete in [PR #21](https://github.com/michaelsainzz/MarketMind-481-Project/pull/21) (`c39de90`). Real-artifact replay and time-controlled live serving verified. December 4 public pregame verification is recorded in the MM-908-A task. |
 | [MM-908-A](tasks/MM-908-A.md) | Per-team model-to-ask comparisons and estimated gross edge | MM-908, validated pregame quotes | Complete in [PR #23](https://github.com/michaelsainzz/MarketMind-481-Project/pull/23). Verified on the reviewed freeze in replay and two public pregame matchups. |
-| [MM-908-B](tasks/MM-908-B.md) | Two-team paper budget and win/loss payout preview | MM-908-A, validated pregame YES asks | Ready for Michael to assign. Preview only. |
+| [MM-908-B](tasks/MM-908-B.md) | Two-team paper budget and win/loss payout preview | MM-908-A, validated pregame YES asks | Complete in [PR #25](https://github.com/michaelsainzz/MarketMind-481-Project/pull/25) (`f1585c6`). Codex accepted after four review rounds. Exact whole-contract preview, adopted into the MM-909 design. Preview only; no position is saved. |
 | [MM-909](tasks/MM-909.md) | Dashboard visual redesign: theme, wide layout, two-team probability header | NBA-004, MM-908, MM-908-A | Complete in [PR #26](https://github.com/michaelsainzz/MarketMind-481-Project/pull/26) (`da52ae7`). Antigravity accepted with no blocking findings; low findings addressed in a follow-up. Presentation only. |
 
 The Phase 1 experimental dashboard shows per-team gross comparisons with
 matched Kalshi YES asks. The reviewed private MM-902 model reproduced the
 demo replay. A December 4 check captured matched quotes and both forecasts
-before tipoff for Philadelphia–Atlanta and San Antonio–Dallas. Outcome
-resolution and broader prospective evaluation remain pending. The December 8
+before tipoff for Philadelphia–Atlanta and San Antonio–Dallas. A paper budget
+preview shows each eligible team's cost, win payout and loss before fees.
+Outcome resolution and broader prospective evaluation remain pending. The December 8
 course scope remains Phase 0.
 
 <a name="phase-0-build-queue"></a>
