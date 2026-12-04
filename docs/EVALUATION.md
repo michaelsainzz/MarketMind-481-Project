@@ -113,6 +113,14 @@ historical target. A prospective 30-day report requires 30 elapsed days after
 the protocol and end-to-end collection workflow are ready. Report actual
 interim windows and coverage and publish negative and inconclusive results.
 
+Experimental forecast (MM-908). Observation rows may carry the MM-902
+experimental forecast in separate `experimental_*` columns (model version,
+freeze ID, cutoff, probabilities, missing inputs), held to Elo's pregame
+rules. `evaluate` reports Elo versus experimental on the latest row holding
+both forecasts per game, with sample size, favorite wins, ties and Brier
+score, separately from market coverage. It is not a promotion test: that
+remains MM-902's frozen holdout protocol. See [MM-908](tasks/MM-908.md).
+
 ## Verification boundary
 
 `python scripts/check_repo.py` verifies repository structure, instruction

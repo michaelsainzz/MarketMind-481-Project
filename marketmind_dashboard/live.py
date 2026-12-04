@@ -3,7 +3,9 @@
 Every game goes through the shared :func:`match_game`, so live data gets the
 same team, date, winner-rule and tipoff gating as replay. Fetches are
 injectable for offline tests. The forecaster (for the NBA-006 Elo model)
-receives only the NBA ``Game``; Kalshi data is never passed to it.
+receives only the NBA ``Game``; Kalshi data is never passed to it. When a
+frozen MM-902 model is supplied, the experimental forecast (MM-908) is computed
+from the same schedule snapshot and cutoff as Elo, only where Elo qualifies.
 """
 
 from __future__ import annotations
@@ -12,7 +14,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from typing import Callable
 
-from . import elo
+from . import elo, experimental
 from .fetching import Fetcher, fetch_json
 from .kalshi import event_ticker_for_game, fetch_event_for_game
 from .matching import match_game
@@ -40,6 +42,8 @@ class LiveSlate:
     matchups: tuple[Matchup, ...]
     errors: dict[str, str]
     events: dict[str, MarketEvent] = field(default_factory=dict)
+    experimental: dict[str, experimental.ExperimentalForecast] = field(default_factory=dict)
+    experimental_issues: dict[str, str] = field(default_factory=dict)
 
 
 def _forecast_for(game: Game, forecaster: Forecaster | None) -> tuple[Forecast | None, str | None]:
@@ -91,21 +95,44 @@ def load_live_slate(
     forecaster: Forecaster | None = None,
     timeout: float = 20.0,
     schedule_loader: Callable[[], Schedule] | None = None,
+    experimental_model: experimental.FrozenModel | None = None,
 ) -> LiveSlate:
     """Read today's NBA scoreboard, Kalshi events, and optional Elo history.
 
     Raises :class:`DataError` when the NBA scoreboard itself cannot be read.
     """
     scoreboard = fetch_scoreboard(timeout=timeout, fetch=fetch)
+    schedule = None
     if (forecaster is None and schedule_loader is not None
             and any(game.is_pregame(scoreboard.source.observed_at) for game in scoreboard.games)):
-        scoreboard, forecaster = _elo_for_slate(scoreboard, schedule_loader)
-    return build_slate(scoreboard, fetch=fetch, forecaster=forecaster, timeout=timeout)
+        scoreboard, forecaster, schedule = _elo_for_slate(scoreboard, schedule_loader)
+    slate = build_slate(scoreboard, fetch=fetch, forecaster=forecaster, timeout=timeout)
+    if experimental_model is None:
+        return slate
+    return attach_experimental(slate, experimental_model, schedule)
+
+
+def attach_experimental(
+    slate: LiveSlate, frozen: experimental.FrozenModel, schedule: Schedule | None,
+) -> LiveSlate:
+    """Add an experimental forecast, or its reason, for every pregame matchup."""
+    forecasts: dict[str, experimental.ExperimentalForecast] = {}
+    issues: dict[str, str] = {}
+    for matchup in slate.matchups:
+        game = matchup.game
+        if not game.is_scheduled:
+            continue  # The dashboard already withdraws forecasts for started games.
+        result, issue = experimental.for_game(frozen, game, schedule, matchup.forecast)
+        if result is not None:
+            forecasts[game.game_id] = result
+        elif issue:
+            issues[game.game_id] = issue
+    return replace(slate, experimental=forecasts, experimental_issues=issues)
 
 
 def _elo_for_slate(
     scoreboard: Scoreboard, schedule_loader: Callable[[], Schedule],
-) -> tuple[Scoreboard, Forecaster]:
+) -> tuple[Scoreboard, Forecaster, Schedule | None]:
     try:
         schedule = schedule_loader()
     except DataError as error:
@@ -114,7 +141,7 @@ def _elo_for_slate(
         def unavailable(_game: Game) -> Forecast:
             raise DataError(reason)
 
-        return scoreboard, unavailable
+        return scoreboard, unavailable, None
 
     cutoff = max(scoreboard.source.observed_at, schedule.source.observed_at)
 
@@ -123,7 +150,7 @@ def _elo_for_slate(
 
     if schedule.source.observed_at >= scoreboard.source.observed_at:
         scoreboard = _apply_confirmed_starts(scoreboard, schedule)
-    return scoreboard, predict
+    return scoreboard, predict, schedule
 
 
 def _apply_confirmed_starts(scoreboard: Scoreboard, schedule: Schedule) -> Scoreboard:

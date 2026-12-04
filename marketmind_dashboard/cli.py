@@ -20,7 +20,7 @@ from pathlib import Path
 import sys
 from typing import Sequence
 
-from . import evaluation, live, paper, replay
+from . import evaluation, experimental, live, paper, replay
 from .models import DataError
 from .nba import fetch_schedule, load_saved_schedule
 
@@ -34,21 +34,39 @@ def _ask(value: Decimal | None) -> str:
 
 def _snapshot(args: argparse.Namespace) -> int:
     started_at = datetime.now(timezone.utc)
+    frozen, frozen_reason = experimental.configured_model()
+    pilots: dict[str, experimental.ExperimentalForecast] = {}
     if args.replay:
-        matchup = replay.load_replay(replay.DEFAULT_SNAPSHOT, history_path=replay.DEFAULT_HISTORY)
+        matchup, schedule = replay.load_replay_with_history(
+            replay.DEFAULT_SNAPSHOT, history_path=replay.DEFAULT_HISTORY)
         matchups, mode, notes = [matchup], "replay", {}
         if matchup.forecast_issue:
             notes[matchup.game.game_id] = f"forecast unavailable: {matchup.forecast_issue}"
+        if frozen is not None:
+            result, issue = experimental.for_game(
+                frozen, matchup.game, schedule, matchup.forecast,
+                backtest=True)
+            if result is not None:
+                pilots[matchup.game.game_id] = result
+            elif issue:
+                game_id = matchup.game.game_id
+                notes[game_id] = "; ".join(filter(None, (notes.get(game_id), f"experimental: {issue}")))
     else:
-        slate = live.load_live_slate(schedule_loader=fetch_schedule)
-        matchups, mode, notes = list(slate.matchups), "live", slate.errors
+        slate = live.load_live_slate(schedule_loader=fetch_schedule, experimental_model=frozen)
+        matchups, mode, notes = list(slate.matchups), "live", dict(slate.errors)
+        pilots = dict(slate.experimental)
+        for game_id, issue in slate.experimental_issues.items():
+            notes[game_id] = "; ".join(filter(None, (notes.get(game_id), f"experimental {issue}")))
     # Recorded after every read, so logged_at bounds all observation times.
     logged_at = datetime.now(timezone.utc)
     rows = [evaluation.observation_from_matchup(m, logged_at=logged_at, mode=mode,
-                                                collection_started_at=started_at)
+                                                collection_started_at=started_at,
+                                                experimental=pilots.get(m.game.game_id))
             for m in matchups]
     evaluation.append_observations(args.log, rows)
     print(f"Logged {len(rows)} {mode} observation(s) to {args.log} at {logged_at.isoformat()}")
+    if frozen is None:
+        print(f"Experimental forecast not logged: {frozen_reason}")
     for row in rows:
         asks = f"{row.away_code} {_ask(row.away_ask_cents)} / {row.home_code} {_ask(row.home_ask_cents)}"
         print(f"  {row.game_id} {row.away_code}@{row.home_code}: {row.match_state} ({asks})")
@@ -56,6 +74,10 @@ def _snapshot(args: argparse.Namespace) -> int:
             label = "Elo backtest" if mode == "replay" else "Elo"
             print(f"    {label}: {row.away_code} {row.away_win_probability:.1%} / "
                   f"{row.home_code} {row.home_win_probability:.1%} ({row.model_version})")
+        if row.has_experimental:
+            print(f"    Experimental: {row.away_code} {row.experimental_away_win_probability:.1%} / "
+                  f"{row.home_code} {row.experimental_home_win_probability:.1%} "
+                  f"({row.experimental_model_version}, freeze {row.experimental_freeze_id[:16]})")
         if row.game_id in notes:
             print(f"    note: {notes[row.game_id]}")
     return 0
@@ -89,6 +111,8 @@ def _evaluate(args: argparse.Namespace) -> int:
     observations, outcomes = _resolved(args)
     summary, results = evaluation.evaluate(observations, outcomes, include_replay=args.include_replay)
     print("\n".join(summary.lines()))
+    comparison = evaluation.compare_models(observations, outcomes, include_replay=args.include_replay)
+    print("\n".join(comparison.lines()))
     if args.out:
         evaluation.write_results(args.out, results)
         print(f"Per-game results written to {args.out}")
