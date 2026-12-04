@@ -43,6 +43,8 @@ class BudgetTest(unittest.TestCase):
         self.assertEqual(pp.parse_budget("100.00"), Decimal("100.00"))
         self.assertEqual(pp.parse_budget(" $25.5 "), Decimal("25.5"))
         self.assertEqual(pp.parse_budget("0"), Decimal("0"))
+        self.assertEqual(pp.parse_budget(".50"), Decimal("0.50"))
+        self.assertEqual(pp.parse_budget("1000000.01"), Decimal("1000000.01"))  # no cap beyond the task's rules
 
     def test_rejects_blank_negative_nonfinite_malformed_and_sub_cent(self):
         cases = {
@@ -51,10 +53,8 @@ class BudgetTest(unittest.TestCase):
             "NaN": "finite", "Infinity": "finite",
             "ten dollars": "dollar amount", "1,000": "dollar amount",
             "1__0.00": "plain dollar amount", "1.234E2": "plain dollar amount", "1e2": "plain dollar amount",
-            "+5": "plain dollar amount", ".5": "plain dollar amount", "5.": "plain dollar amount",
-            "10.001": "two decimal places",
-            "1000000.01": "limited to $1,000,000.00",
-            "60499999999999999999999999.99": "limited to $1,000,000.00",
+            "+5": "plain dollar amount", "5.": "plain dollar amount", ".": "plain dollar amount",
+            "10.001": "two decimal places", ".505": "two decimal places",
         }
         for text, message in cases.items():
             with self.subTest(text=text), self.assertRaises(pp.BudgetError) as caught:
@@ -121,17 +121,35 @@ class ScenarioTest(unittest.TestCase):
         self.assertEqual(result.loss_if_lose, -result.cost)
         self.assertEqual(result.cost + result.unspent, result.budget)
 
-    def test_floor_is_exact_up_to_the_budget_limit(self):
-        asks = ("55", "54.97", "33.33", "0.0001", "99.99", "1", "100")
-        budgets = ("0.01", "0.54", "1.00", "99.99", "12345.67", "604999.99", "1000000.00")
+    def test_floor_is_exact_for_any_accepted_budget(self):
+        asks = ("55", "54.97", "33.33", "0.0001", "99.99", "1", "100", "54.9700000000000000000000000001")
+        budgets = ("0.01", "0.54", "1.00", "99.99", "12345.67", "1000000.01",
+                   "60499999999999999999999999.99", "9" * 60 + ".99")
         for ask in asks:
             for budget in budgets:
                 with self.subTest(ask=ask, budget=budget):
                     result = preview(budget, ask)
                     exact = Fraction(Decimal(budget)) / (Fraction(Decimal(ask)) / 100)
                     self.assertEqual(result.contracts, int(exact))  # floor of the exact ratio
+                    self.assertEqual(Fraction(result.cost), Fraction(Decimal(ask)) / 100 * result.contracts)
+                    self.assertEqual(Fraction(result.unspent), Fraction(Decimal(budget)) - Fraction(result.cost))
                     self.assertGreaterEqual(result.unspent, 0)
-                    self.assertLess(result.unspent, Decimal(ask) / 100)
+                    self.assertLess(Fraction(result.unspent), Fraction(Decimal(ask)) / 100)
+
+    def test_extreme_accepted_quotes_stay_exact(self):
+        huge_size = preview("100.00", "55", size="1E50")
+        self.assertEqual((huge_size.contracts, huge_size.unspent), (181, Decimal("0.45")))
+        tiny_ask = preview("100.00", "1E-50", size="40")
+        self.assertEqual(tiny_ask.contracts, 40)
+        self.assertTrue(tiny_ask.size_limited)
+        self.assertEqual(Fraction(tiny_ask.cost), Fraction(40, 10 ** 52))
+        self.assertEqual(Fraction(tiny_ask.unspent), 100 - Fraction(40, 10 ** 52))
+        self.assertEqual(pp.format_money(tiny_ask.cost), "$0.00")
+        self.assertEqual(pp.format_money(tiny_ask.unspent), "$100.00")
+        unsized = preview("100.00", "1E-50")
+        self.assertEqual(unsized.contracts, 10 ** 54)
+        self.assertEqual(unsized.unspent, 0)
+        self.assertEqual(pp.format_money(Decimal("9" * 60 + ".995")), "$" + f"{10 ** 60:,}" + ".00")
 
     def test_large_amounts_display_with_separators(self):
         self.assertEqual(pp.format_money(Decimal("12345.678")), "$12,345.68")
@@ -161,7 +179,8 @@ def shared_cle_market() -> dict:
     return market
 
 
-def live_slate(*, seen=TIPOFF - timedelta(seconds=30), status=1, close_ind=False, extra=(), shared_cle=False):
+def live_slate(*, seen=TIPOFF - timedelta(seconds=30), status=1, close_ind=False, extra=(), shared_cle=False,
+               market_changes=None):
     payload = scoreboard_payload(*extra, *((SHARED_CLE_GAME,) if shared_cle else ()))
     payload["scoreboard"]["games"][0]["gameStatus"] = status
     fetch = fetch_with(payload)
@@ -169,6 +188,8 @@ def live_slate(*, seen=TIPOFF - timedelta(seconds=30), status=1, close_ind=False
     market = kalshi_payload()
     if close_ind:
         market["markets"][0]["status"] = "closed"
+    for index, changes in (market_changes or {}).items():
+        market["markets"][index].update(changes)
     fetch.responses[kalshi.event_url("KXNBAGAME-26DEC01INDCLE")] = (market, seen)
     if shared_cle:
         fetch.responses[kalshi.event_url("KXNBAGAME-26DEC01PHXCLE")] = (shared_cle_market(), seen)
@@ -348,6 +369,18 @@ class DashboardPreviewTest(unittest.TestCase):
             self.assertEqual(self.selection(app).options, ["Neither", "CLE"])
             self.assertEqual(self.selection(app).value, "Neither")
             self.assertEqual(self.contracts(app), ["181"])
+
+    def test_extreme_accepted_quotes_render_without_breaking_the_page(self):
+        seen = TIPOFF - timedelta(minutes=10)
+        slate = live_slate(seen=seen, market_changes={
+            0: {"yes_ask_dollars": "1E-52", "yes_ask_size_fp": "40"},  # IND: 1E-50¢, 40 contracts
+            1: {"yes_ask_size_fp": "1E50"},                             # CLE: 55¢, enormous size
+        })
+        self.assertEqual(slate.matchups[0].quotes["CLE"].ask_size, Decimal("1E50"))
+        app = self.open_live(slate, seen + timedelta(seconds=10))
+        self.assertEqual(self.contracts(app), ["40", "181"])
+        self.assertIn("Compare forecasts with Kalshi", [h.value for h in app.header])
+        self.assertTrue([t for t in app.table if "Elo gross edge" in t.value.columns])
 
 
 if __name__ == "__main__":

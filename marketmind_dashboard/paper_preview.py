@@ -1,8 +1,12 @@
 """Preview one hypothetical paper position in an NBA winner contract (MM-908-B).
 
 This module is pure and read-only. It never saves a position, reserves money,
-changes a forecast, places an order or touches the paper ledger. All arithmetic
-uses :class:`~decimal.Decimal`; rounding happens only in the display helpers.
+changes a forecast, places an order or touches the paper ledger. Inputs and
+outputs are :class:`~decimal.Decimal`. The arithmetic is exact for any accepted
+budget and quote: values are scaled to integers at a shared decimal exponent,
+computed with Python integers, and rebuilt digit for digit, so no Decimal
+context precision can round or overflow them. Rounding happens only in the
+display helpers.
 
 For budget ``B`` dollars and a team's eligible YES ask ``A`` dollars (the ask in
 cents divided by 100), version 1 buys whole contracts only:
@@ -23,20 +27,19 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
-from decimal import ROUND_HALF_UP, Decimal, InvalidOperation, localcontext
+from decimal import ROUND_HALF_UP, Decimal, localcontext
 import re
 
 from .models import Quote, Team
 
 
 DEFAULT_BUDGET = "100.00"
-MAX_BUDGET = Decimal("1000000.00")
-# Plain dollars: digits, optionally a point and one or two digits. No exponents,
-# separators, underscores or signs; the text is checked before any conversion.
-_BUDGET_TEXT = re.compile(r"\d+(?:\.\d{1,2})?")
+# Plain dollars: digits with an optional one- or two-digit cents part, or cents
+# alone such as ".50". No exponents, separators, underscores or signs; the text
+# is checked before any conversion.
+_BUDGET_TEXT = re.compile(r"\d+(?:\.\d{1,2})?|\.\d{1,2}")
 BEFORE_FEES = "Before fees"
 _CENT = Decimal("0.01")
-_HUNDRED = Decimal(100)
 
 
 class BudgetError(ValueError):
@@ -44,7 +47,7 @@ class BudgetError(ValueError):
 
 
 def parse_budget(text: object) -> Decimal:
-    """A USD amount from $0.00 to $1,000,000.00 with at most two decimal places.
+    """A nonnegative USD amount with at most two decimal places.
 
     An optional leading ``$`` and surrounding spaces are allowed. Anything else
     that is not plain digits with an optional one- or two-digit cents part is
@@ -60,19 +63,38 @@ def parse_budget(text: object) -> Decimal:
         raise BudgetError("The paper budget cannot be negative.")
     if raw.lower().lstrip("+") in {"nan", "snan", "inf", "infinity"}:
         raise BudgetError("Enter a finite dollar amount.")
-    if re.fullmatch(r"\d+\.\d{3,}", raw):
+    if re.fullmatch(r"\d*\.\d{3,}", raw):
         raise BudgetError("Use at most two decimal places (whole cents).")
     if not _BUDGET_TEXT.fullmatch(raw):
         raise BudgetError("Enter the budget as a plain dollar amount, such as 100.00.")
-    amount = Decimal(raw)
-    if amount > MAX_BUDGET:
-        raise BudgetError("The paper budget preview is limited to $1,000,000.00.")
-    return amount
+    return Decimal(raw)
+
+
+def _exponent(value: Decimal) -> int:
+    return value.as_tuple().exponent
+
+
+def _scaled(value: Decimal, exponent: int) -> int:
+    """``value`` as an exact integer count of ``10**exponent`` units (``exponent`` <= value's)."""
+    sign, digits, own = value.as_tuple()
+    number = int("".join(map(str, digits)) or "0") * 10 ** (own - exponent)
+    return -number if sign else number
+
+
+def _unscaled(number: int, exponent: int) -> Decimal:
+    """Rebuild ``number * 10**exponent`` exactly, without any context rounding."""
+    return Decimal((1 if number < 0 else 0, tuple(int(d) for d in str(abs(number))), exponent))
+
+
+def _plain(value: Decimal) -> str:
+    """Exact fixed-point text without trailing zeros, e.g. 55.00 → ``55``, 54.970 → ``54.97``."""
+    text = f"{value:f}"
+    return text.rstrip("0").rstrip(".") if "." in text else text
 
 
 @dataclass(frozen=True)
 class Scenario:
-    """One team's preview for the whole budget at that team's own YES ask."""
+    """One team's preview for the whole budget at that team's own YES ask (exact values)."""
 
     team: Team
     ticker: str
@@ -82,31 +104,18 @@ class Scenario:
     contracts: int
     affordable: int
     size: Decimal | None
-
-    @property
-    def ask_dollars(self) -> Decimal:
-        return self.ask_cents / _HUNDRED
-
-    @property
-    def cost(self) -> Decimal:
-        """Amount at risk: whole contracts times the ask, at full precision."""
-        return self.ask_dollars * self.contracts
+    cost: Decimal
+    """Amount at risk: whole contracts times the ask."""
+    profit_if_win: Decimal
+    unspent: Decimal
 
     @property
     def payout_if_win(self) -> Decimal:
         return Decimal(self.contracts)
 
     @property
-    def profit_if_win(self) -> Decimal:
-        return self.payout_if_win - self.cost
-
-    @property
     def loss_if_lose(self) -> Decimal:
-        return -self.cost
-
-    @property
-    def unspent(self) -> Decimal:
-        return self.budget - self.cost
+        return self.cost.copy_negate()
 
     @property
     def break_even_percent(self) -> Decimal:
@@ -130,13 +139,13 @@ class Scenario:
         if self.affordable == 0:
             return "The budget cannot cover one contract at this ask, so it stays unspent."
         if self.size_limited:
-            return (f"The quoted size of {self.size.normalize():f} contracts at this ask limits the "
+            return (f"The quoted size of {_plain(self.size)} contracts at this ask limits the "
                     f"illustration to {self.contracts} of the {self.affordable} contracts the "
                     "budget could cover.")
         if self.size is None:
             return (f"Quoted size is unknown: the illustration assumes all {self.contracts} "
                     "contracts fill at this one ask.")
-        return f"The quoted size of {self.size.normalize():f} contracts at this ask covers the illustration."
+        return f"The quoted size of {_plain(self.size)} contracts at this ask covers the illustration."
 
 
 def scenario(budget: Decimal, team: Team, quote: Quote) -> Scenario:
@@ -144,31 +153,39 @@ def scenario(budget: Decimal, team: Team, quote: Quote) -> Scenario:
 
     ``quote`` must already be eligible (matched, active, fresh and pregame); the
     caller applies the MM-908-A gates. Raises :class:`ValueError` without an ask.
+    Exact for any finite nonnegative budget and any accepted ask and size.
     """
     if quote.ask_cents is None:
         raise ValueError("an eligible quote must carry a YES ask")
-    if budget < 0:
-        raise ValueError("budget must be nonnegative")
-    if budget > MAX_BUDGET:
-        raise ValueError("budget exceeds the preview limit")
-    # Exact floor: integer division of cents by cents, with precision to spare
-    # (at most 1e8 budget cents over an ask of at least a ten-thousandth of a cent).
-    with localcontext() as context:
-        context.prec = 50
-        affordable = int((budget * _HUNDRED) // quote.ask_cents)
-        contracts = affordable
-        if quote.ask_size is not None:
-            contracts = min(contracts, int(quote.ask_size // 1))
-    return Scenario(team, quote.ticker, quote.ask_cents, quote.observed_at, budget,
-                    contracts, affordable, quote.ask_size)
+    if not budget.is_finite() or budget < 0:
+        raise ValueError("budget must be finite and nonnegative")
+    ask_dollars_exponent = _exponent(quote.ask_cents) - 2  # cents → dollars, exactly
+    unit = min(_exponent(budget), ask_dollars_exponent, 0)
+    budget_units = _scaled(budget, unit)
+    ask_units = _scaled(quote.ask_cents, unit + 2)  # the same digits, read as dollars
+    affordable = budget_units // ask_units  # exact floor of budget / ask
+    contracts = affordable
+    if quote.ask_size is not None:
+        contracts = min(contracts, int(quote.ask_size))  # int() truncates a positive size exactly
+    cost_units = ask_units * contracts
+    payout_units = contracts * 10 ** (-unit)
+    return Scenario(
+        team, quote.ticker, quote.ask_cents, quote.observed_at, budget, contracts, affordable,
+        quote.ask_size,
+        cost=_unscaled(cost_units, unit),
+        profit_if_win=_unscaled(payout_units - cost_units, unit),
+        unspent=_unscaled(budget_units - cost_units, unit),
+    )
 
 
 # --- Display (rounding happens only here) ---------------------------------------
 
 def format_money(value: Decimal, *, signed: bool = False) -> str:
     """Dollars to the cent with thousands separators; ``signed`` adds +/− for profit and loss."""
-    rounded = value.quantize(_CENT, rounding=ROUND_HALF_UP)
-    text = f"${abs(rounded):,.2f}"
+    with localcontext() as context:
+        context.prec = max(28, value.adjusted() + 5)  # enough digits to round any amount to the cent
+        rounded = value.quantize(_CENT, rounding=ROUND_HALF_UP)
+    text = f"${rounded.copy_abs():,.2f}"
     if rounded < 0:
         return f"−{text}"
     return f"+{text}" if signed and rounded > 0 else text
@@ -176,4 +193,4 @@ def format_money(value: Decimal, *, signed: bool = False) -> str:
 
 def format_percent(value: Decimal) -> str:
     """A percentage as recorded, e.g. 55 → ``55%`` and 54.97 → ``54.97%``."""
-    return f"{value.normalize():f}%"
+    return f"{_plain(value)}%"
