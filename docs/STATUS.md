@@ -1,9 +1,9 @@
-# Current handoff — December 1, 2026
+# Current handoff — December 3, 2026
 
 **December 8 course release: Phase 0 engineering and release rehearsal complete.**
 See [course scope](PROJECT.md) and the [NBA-005 verification and December 1
 backtest](tasks/NBA-005.md). The release candidate was checked in a fresh
-Python 3.11 environment. Today's accessible logs contain no eligible pregame
+Python 3.11 environment. The December 1 accessible logs contain no eligible pregame
 Elo forecast. A live pregame window and prospective forecast sample remain
 evidence gaps for measuring predictive performance.
 
@@ -14,8 +14,8 @@ criteria. The December 8 course release remains Phase 0.
 
 | Task | Outcome | Dependencies | State |
 | --- | --- | --- | --- |
-| [MM-901](tasks/MM-901.md) | Audit NBA sources and deliver the versioned pregame data interface | NBA-002 data contract; NBA-006 baseline | Michael accountable. Five-season technical coverage verified. Offline sample and contract available. Historical handoff awaits source-use clearance |
-| MM-902 | Train and evaluate the first statistical win forecast on the same games and cutoffs as Elo | MM-901 data and feature contract; NBA-006 baseline | Blocked on audited inputs |
+| [MM-901](tasks/MM-901.md) | Audit NBA sources and deliver the versioned pregame data interface | NBA-002 data contract; NBA-006 baseline | Complete. Michael accountable. Four verified seasons, 4,920 games and a reproducible private bundle |
+| MM-902 | Train and evaluate the first statistical win forecast on the same games and cutoffs as Elo | MM-901 data and feature contract; NBA-006 baseline | [Data handoff ready](tasks/MM-902-HANDOFF.md). 2025–26 reserved for holdout. [Evaluation module](tasks/MM-902-A.md) available |
 | MM-908 | Keep **Elo Win Forecast** visible. Add a separate experimental forecast and paired export with model provenance | NBA-004 dashboard; NBA-006 baseline; MM-902 reviewed model for integration | Design can begin. Integration depends on model review |
 
 <a name="phase-0-build-queue"></a>

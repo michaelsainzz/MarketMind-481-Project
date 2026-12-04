@@ -124,3 +124,67 @@ score, DNP or season-end roster cannot establish what was known pregame.
 Check player/team ID crosswalks, transfers, missing rows and coverage near the
 cutoff before evaluating those inputs. See the
 [archive data dictionary](https://github.com/llimllib/nba_data/blob/main/docs/DATA_DICTIONARY.md).
+
+## Source-use follow-up on PR #15
+
+The archived Bill Mill files remain audit evidence. The publisher's own
+[archive note](https://notes.billmill.org/NBA_Stats/NBA_data.html) describes
+the collection without granting project use. The underlying
+[NBA terms](https://www.nba.com/termsofuse) have a private noncommercial
+provision and separate restrictions, including gambling-linked use.
+The [NBA Stats FAQ](https://www.nba.com/stats/help/faq) says its statistics
+are unavailable as academic or personal downloads. A grant covering this
+specific team training and derived-data handoff was not verified. Copyright
+in an individual game fact and authorization to acquire and use a compiled
+feed are separate questions.
+
+| Route | Permission and technical disposition |
+| --- | --- |
+| BALLDONTLIE Games | Section 6 expressly permits lawfully retrieved data for ML training, backtesting and derived products within the provider's grant. Section 11 reserves third-party rights. Scope the acquisition to factual game fields. The Games endpoint is on the free tier and requires an account key. An unauthenticated request returned 401. An authorized free-key capture passed the four-season strict cohort checks below. Its documented integer game ID is provider-specific. The approved offline Phase 1 design uses namespaced provider game IDs and canonical NBA team identities. Cross-phase joins still need a permitted mapping. The Games response does not establish historical schedule revisions or when finals became available. [Terms](https://www.balldontlie.io/terms.html), [NBA API](https://nba.balldontlie.io/), [schema](https://www.balldontlie.io/openapi/nba.yml) |
+| Sportradar NBA | The documented schedule carries the official NBA game ID in `reference`, scheduled UTC time and game fields. Historical coverage starts in 2013. Section 2.1 explicitly requires prior written consent for prediction-market use of data or outputs. Standard trial access supports evaluation of the service. A production historical entitlement with the project's intended use in writing would provide the most direct canonical-ID route. The public NBA/Kalshi agreement describes data access for Kalshi's markets. It gives no verified access grant to MarketMind. [Historical feed](https://developer.sportradar.com/basketball/docs/nba-ig-historical-data), [ID reference](https://developer.sportradar.com/basketball/docs/nba-ig-id-handling), [terms](https://developer.sportradar.com/sportradar-updates/page/terms-and-conditions), [Kalshi announcement](https://news.kalshi.com/p/kalshi-and-the-nba-are-partnering) |
+| SportsDataIO and SportStatsAPI | SportsDataIO documents multi-season historical data and scoped licenses for modeling and decision support. Its free Discovery Lab provides the last season. SportStatsAPI describes a licensed upstream feed and permits internal models under its terms. Its free NBA plan covers the current season. Both routes need verified multi-season access, applicable terms and a canonical identity check. [SportsDataIO licensing](https://sportsdata.io/help/data-rights-and-licensing-questions), [Discovery Lab](https://discoverylab.sportsdata.io/personal-use-apis/nba), [SportStatsAPI NBA](https://sportstatsapi.com/nba-api/), [SportStatsAPI terms](https://sportstatsapi.com/legal/terms/) |
+| STAT-API, Rolling Insights and DunkAPI | STAT-API documents NBA game identities and private modeling. Its ordinary personal tiers exclude team use. Rolling Insights advertises historical CSVs for personal analysis, with team and prediction-market rights unverified. DunkAPI permits internal model use but identifies ESPN upstream and preserves applicable third-party limits. None supplied verified access and permissions for this team's complete cohort. [STAT-API dictionary](https://stat-api.com/docs/data-dictionary/nba/), [license FAQ](https://stat-api.com/faq/license/), [Rolling Insights](https://rolling-insights.com/historical-data/), [DunkAPI rights](https://dunkapi.com/docs/timing-and-rights), [upstream](https://dunkapi.com/pricing) |
+| Open and academic archives | SportsDataverse labels its ESPN-derived NBA files CC BY 4.0. The upstream permission for this use remains unverified, and its published crosswalk does not include BALLDONTLIE. The ISAR datasets for 2023–24 and 2024–25 contain team logs and official IDs but lack UTC tipoffs, and the package license does not establish upstream NBA feed rights. FiveThirtyEight-derived tables lack canonical NBA IDs and UTC tipoffs. No season-complete Wikidata source was verified. TheSportsDB's free season endpoint returned 15 events, below the required coverage. [SportsDataverse license](https://github.com/sportsdataverse/hoopR-nba-data/blob/main/LICENSE.md), [crosswalk](https://py.sportsdataverse.org/docs/nba/reference/additional/ids-and-crosswalks), [ISAR catalog](https://cran.r-project.org/web/packages/ISAR/index.html), [FiveThirtyEight dataset](https://itemresponsewarehouse.org/tables/fivethirtyeight_nba_1946_2023/), [TheSportsDB API](https://www.thesportsdb.com/docs/api) |
+
+Michael approved BALLDONTLIE game IDs for offline Phase 1 on December 3,
+2026. The no-cost intake uses the provider's official API and excludes
+unrelated player and odds data. Official NBA game IDs continue to identify
+Phase 0. A scoped Sportradar license is the direct alternative if later
+work requires a canonical-ID feed. The authorized free Games capture
+verified four complete seasons for [the MM-902 handoff](../tasks/MM-902-HANDOFF.md).
+
+## Verified BALLDONTLIE cohort
+
+The API returned 1,230 regular-season rows for each of the five target
+seasons. The frozen bundle contains 2021–22, 2023–24, 2024–25 and 2025–26,
+with 82 appearances per team. It uses the provider's documented API and
+their terms updated October 20, 2026. Section 6 covers the private model
+training and evaluation use within the provider's grant. Section 11
+reserves independently applicable third-party rights. The model inputs
+derive from factual game fields in the authenticated capture.
+[BALLDONTLIE terms](https://www.balldontlie.io/terms.html)
+
+### 2021–22 date reconciliation
+
+Nineteen provider calendar dates disagreed with the Eastern date of the
+same provider's UTC tipoff. The technical audit found an exact independent
+match for every case on designated teams, scheduled UTC time, Eastern date
+and final scores using the audited 2021–22 Bill Mill schedule and team
+logs. The normalizer uses the approved evidence sidecar to derive each
+corrected date from BALLDONTLIE's own authenticated timestamp. The
+reconciliation preserves both dates and the capture evidence. Bill
+Mill's files serve as corroboration and supply no training field.
+The 19-game sidecar SHA-256 is
+`89772a56aea4f5a0db27d027423140f8a239aeb941a86da84973dd479ce00b34`.
+
+### 2022–23 exclusion
+
+Eleven December 2, 2022 games lacked scheduled UTC times, and three
+other finals had date discrepancies. The documented individual-game
+endpoint returned no UTC timestamp in three sampled missing cases.
+TheSportsDB's free day feed is capped below the affected slate size and
+the audit obtained no usable records from that probe. The separate
+historical source review found no permitted replacement for the complete
+slate. The strict build excludes the entire season.
+[BALLDONTLIE Games documentation](https://nba.balldontlie.io/#games) ·
+[TheSportsDB API documentation](https://api.thesportsdb.com/docs/api)

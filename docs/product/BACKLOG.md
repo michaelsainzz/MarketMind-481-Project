@@ -11,8 +11,8 @@ decision-support journey. No post-MVP dates or spending are authorized.
 
 | ID / Phase | User outcome | Basis and dependencies | Suggested lead / priority / state |
 | --- | --- | --- | --- |
-| MM-901 / 1 | As a forecaster, I can reconstruct the NBA evidence available at a past decision. | Current direction; Phase 0 data contract. See the [source audit](MM-901-SOURCES.md) and [feature contract](MM-901-CONTRACT.md). Technical enabler. | Michael (confirmed owner) / P0 / Offline slice; source-use clearance pending |
-| MM-902 / 1–2 | As an evaluator, I can measure whether richer NBA-only models add skill over Elo. Phase 1 starts with a statistical pilot. | Current direction; NBA-006 and MM-901. | Michael / P0 / Blocked on audited inputs |
+| MM-901 / 1 | As a forecaster, I can reconstruct the NBA evidence available at a past decision. | Current direction; Phase 0 data contract. See the [source audit](MM-901-SOURCES.md) and [feature contract](MM-901-CONTRACT.md). Technical enabler. | Michael (confirmed owner) / P0 / Complete. [Frozen historical handoff](../tasks/MM-902-HANDOFF.md) |
+| MM-902 / 1–2 | As an evaluator, I can measure whether richer NBA-only models add skill over Elo. Phase 1 starts with a statistical pilot. | Current direction; NBA-006 and MM-901. | Michael / P0 / [Data handoff ready](../tasks/MM-902-HANDOFF.md) |
 | MM-908 / 1 | As a dashboard user, I can compare Elo and an experimental forecast with their sources visible. | Current direction; NBA-004/006. Actual model integration depends on MM-902. | Jeremy / P1 / Proposed design, blocked integration |
 | MM-903 / 3 | As an evaluator, I can measure whether quote inputs improve forecasts beyond NBA data or quotes alone. | Current direction; MM-902 plus timestamped, validated quote coverage. | Michael / P0 / Blocked |
 | MM-904 / 4 | As a researcher, I can see sourced reasoning, uncertainty and skip explanations. | Current direction and MM-301–304; MM-901, forecast interfaces from MM-902/903 and confirmed provider/tool limits. | Michael / P1 / Blocked |

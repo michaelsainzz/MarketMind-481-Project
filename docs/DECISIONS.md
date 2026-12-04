@@ -179,3 +179,13 @@ and output bytes. See the [source audit](product/MM-901-SOURCES.md) and
 Release the initial code and synthetic contract evidence through ordinary
 review. The full historical handoff remains pending source-use clearance.
 The feature work neither trains a model nor integrates the dashboard pilot.
+
+## December 3, 2026 — Use BALLDONTLIE identifiers for offline Phase 1
+
+Michael approved the BALLDONTLIE Games route under the published free API
+terms and stable provider game IDs for the isolated Phase 1 cohort.
+Use the same namespaced keys for feature rows, outcomes and Elo comparisons.
+Continue using official NBA IDs in the Phase 0 workflow. Require a
+verified mapping before joining forecasts or outcomes across
+these namespaces. The training cohort remains subject to the verified
+complete-season and cutoff acceptance criteria in [MM-901](tasks/MM-901.md).

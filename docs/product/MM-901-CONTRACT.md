@@ -2,8 +2,8 @@
 
 This is the input/output contract for MM-902. The
 [source audit](MM-901-SOURCES.md) verifies technical coverage of five recent
-NBA seasons. MarketMind still needs a source cleared for the intended use
-before releasing a historical training bundle. The checked-in synthetic
+NBA seasons in Bill Mill's archive and records the selected free
+BALLDONTLIE route. The checked-in synthetic
 example exercises the contract and is excluded from model evaluation.
 It yields the [12-game synthetic bundle](../examples/mm-901-synthetic-dataset/manifest.json).
 
@@ -43,7 +43,64 @@ in two different games at the same UTC tipoff is a conflict. This gate checks
 data coverage. Source rights and feature availability
 require the separate evidence in the task record and manifest.
 
-## Normalized inputs
+## Capture an approved BALLDONTLIE cohort
+
+Use a BALLDONTLIE key from the free NBA plan. Store it in an ignored private
+file or the `BALLDONTLIE_API_KEY` environment variable. The acquisition
+script respects the free-tier rate and saves the original pages along with
+their request URLs and UTC capture times. The key stays in the request
+header. Run one capture at a time for the same key.
+
+```sh
+python scripts/fetch_balldontlie_games.py \
+  --season 2024 --season 2025 \
+  --output data/private/mm901/bdl-minimum \
+  --key-file data/private/balldontlie-api-key
+
+python -m marketmind_dashboard.historical normalize-balldontlie \
+  --capture data/private/mm901/bdl-minimum/2024/capture.json \
+  --output data/private/mm901/2024-normalized.json
+python -m marketmind_dashboard.historical normalize-balldontlie \
+  --capture data/private/mm901/bdl-minimum/2025/capture.json \
+  --output data/private/mm901/2025-normalized.json
+
+python -m marketmind_dashboard.historical build \
+  --input data/private/mm901/2024-normalized.json \
+  --input data/private/mm901/2025-normalized.json \
+  --season 2024-25 --season 2025-26 \
+  --require-complete --output data/private/mm901/bundle
+```
+
+Select `--season 2021`, `--season 2022` and `--season 2023` for the
+earlier seasons when available. The capture format
+`balldontlie-games-capture-v2` records the full cursor walks for
+`regular` and, beginning in 2023–24, `ist`. The normalizer reconciles
+matching rows by provider game ID, removes the non-regular-season Cup
+championship and reports raw hashes and exclusions. A regular-season Cup
+game remains eligible. The normalizer validates the capture pages, counts
+and source dates. Late-captured rows support historical reconstruction.
+Actual pregame schedule evidence is needed for rest and target venue.
+
+The date validator requires the provider date and the authenticated UTC
+timestamp's Eastern day to agree. For a separately corroborated disagreement,
+pass `--date-reconciliation PATH` to the normalizer. The
+`balldontlie-date-reconciliation-v1` sidecar names the season, evidence source
+and actual review time, and precisely matches each provider ID, original date
+and UTC timestamp. The normalizer computes the Eastern day from the captured
+timestamp and records the original date and evidence with the source.
+Reconciliation cannot supply a missing tipoff or turn a reconstruction into
+a contemporaneous forecast. Keep its file with the frozen raw inputs.
+
+The BALLDONTLIE input is `nba-history-input-v2` with
+`game_id_namespace=balldontlie` and game IDs like
+`balldontlie:12345`. Team IDs still use the canonical NBA franchise
+mapping. The output manifest is `nba-history-dataset-v2`. Provider and
+official game-ID inputs belong in separate builds. Phase 0 uses the
+official NBA identity and live workflow. The v2 bundle uses the same Elo
+rating rules and `nba-pregame-features-v1` formulas as v1. A later cross-phase
+evaluation needs verified one-to-one mapping evidence.
+
+## Normalized v1 inputs
 
 Each `nba-history-input-v1` JSON input has the following fields.
 
@@ -65,7 +122,7 @@ and `result_evidence_url` together only when the URL supports the recorded
 first availability of that final. It must follow tipoff and be at or before
 the result's capture. Keep a later archive observation as a later observation.
 
-A `schedule` object contains `season` (`YYYY-YY`), `complete_through`
+An input schedule snapshot uses a `schedule` object containing `season` (`YYYY-YY`), `complete_through`
 (NBA date through which the captured schedule is attested complete, at or
 before the observation's NBA date) and `games` with the same identity, date, tipoff and optional neutral flag,
 without scores. Its enclosing source observation must independently reflect
@@ -113,13 +170,13 @@ schedule and result files when their times differ.
 
 | Artifact | Contents |
 | --- | --- |
-| `manifest.json` | Dataset schema `nba-history-dataset-v1`, feature version `nba-pregame-features-v1`, Elo version, frozen rules, source capture times and digests, coverage by season/team, issues, skipped targets, missing counts and file digests. `dataset_id` hashes the canonical compact manifest without its own ID. |
+| `manifest.json` | Dataset schema `nba-history-dataset-v1` or `nba-history-dataset-v2`, feature version `nba-pregame-features-v1`, Elo version, frozen rules, source capture times and digests, coverage by season/team, issues, skipped targets, missing counts and file digests. `dataset_id` hashes the canonical compact manifest without its own ID. |
 | `features.jsonl` | Game key, season, NBA date, tipoff, cutoff and basis, sides, input provenance, history references, and the nested `features` and `missing` maps. |
 | `labels.jsonl` | NBA game key and identity, eventual home and away scores, binary `home_win`, and final result evidence for every usable final, including games whose own feature target was skipped. |
 
 MM-902 uses only the keys and values allowed by the feature contract as model
 inputs. Keep labels and provenance out of feature selection. Join outcomes from
-features to labels by NBA game ID for scoring and drop labels without aligned
+features to labels by the bundle's game ID for scoring and drop labels without aligned
 vectors from the evaluation cohort. Compare models on identical games and cutoffs.
 Set chronological training and validation windows before opening the final
 complete-season holdout. Report exclusions and feature coverage with cohort
