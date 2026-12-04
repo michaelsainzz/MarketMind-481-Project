@@ -243,3 +243,22 @@ Kalshi prices maple. A new matchup header plots only model probabilities on one
 away-to-home scale, so prices are never drawn as probabilities, and it receives
 no forecast once the pregame gate closes. Review and merge of this side project
 were delegated to Antigravity. See [MM-909](tasks/MM-909.md).
+
+## December 4, 2026 — Ship the reviewed MM-902 coefficients so anyone can run the full demo
+
+Michael will submit the project to the course professor, who must run the
+complete dashboard from the repository. This supersedes the MM-908 decision to
+keep the fitted artifact private. The reviewed freeze `58b2c748765ce3b8…` is
+committed as `marketmind_dashboard/models/mm902-58b2c748765ce3b8-frozen.json`
+(about 6 KB). It holds only the fitted coefficients, feature means and scales,
+the protocol specification, per-season eligible game counts and dataset and
+freeze hashes: no game rows, team histories or forecasts. The app loads it by
+default, still re-checks the hash and protocol and accepts only the reviewed
+freeze; `MARKETMIND_MM902_FROZEN` can name another copy. Row-level holdout
+forecasts, holdout results and the MM-901 data bundle stay private in
+`output/`.
+
+HTTPS reads now verify certificates against the `certifi` bundle (declared in
+`requirements-dashboard.txt`) unless `SSL_CERT_FILE` or `SSL_CERT_DIR` is set,
+because the python.org macOS Python has no usable system trust store and Live
+today failed there with `CERTIFICATE_VERIFY_FAILED`. Verification stays on.

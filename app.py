@@ -2,7 +2,6 @@
 
 from datetime import datetime
 from decimal import Decimal
-import os
 from typing import Mapping
 from zoneinfo import ZoneInfo
 
@@ -36,8 +35,8 @@ def _frozen_model(location: str) -> tuple[experimental.FrozenModel | None, str |
 
 
 def experimental_model() -> tuple[experimental.FrozenModel | None, str | None]:
-    """The reviewed MM-902 artifact from MARKETMIND_MM902_FROZEN, or why it is unavailable."""
-    return _frozen_model(os.environ.get(experimental.ARTIFACT_ENV, "").strip())
+    """The reviewed MM-902 artifact (MARKETMIND_MM902_FROZEN or the bundled copy), or why not."""
+    return _frozen_model(experimental.artifact_location())
 
 
 @st.cache_resource(ttl=LIVE_REFRESH_SECONDS, show_spinner="Reading NBA and Kalshi public data...")

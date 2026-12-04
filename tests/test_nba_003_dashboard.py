@@ -104,7 +104,7 @@ class LiveDashboardTest(unittest.TestCase):
     def test_replay_keeps_its_historical_data_after_tipoff(self):
         with patch.object(live, "utc_now", lambda: TIPOFF + timedelta(days=1)):
             app = AppTest.from_file(str(APP), default_timeout=10).run()
-        self.assertEqual({m.label: m.value for m in app.metric if not m.label.endswith(" · model")},
+        self.assertEqual({m.label: m.value for m in app.metric if not m.label.endswith((" · model", " · experimental"))},
                          {"Indiana Pacers": "47¢", "Cleveland Cavaliers": "55¢"})
 
     def test_live_mode_shows_gated_asks_and_unavailable_markets(self):

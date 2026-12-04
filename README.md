@@ -54,6 +54,11 @@ status, available scores and their observation time. In-game Kalshi asks
 appear separately from the pregame comparison, with their own observation
 time. **Refresh live data** requests an immediate update.
 
+HTTPS requests use the `certifi` certificate bundle installed with the
+dashboard requirements, so Live today also works on Python builds that ship
+without system certificates (such as the python.org macOS installer). Set
+`SSL_CERT_FILE` to use a different trust store.
+
 Run checks with `python -m unittest discover -s tests -v`.
 
 ### Experimental forecast (MM-908)
@@ -62,16 +67,13 @@ Below **Elo Win Forecast**, a separate **Statistical Win Forecast
 (Experimental)** panel shows the MM-902 logistic model (`nba-logistic-full-v1`)
 for the same game, cutoff and NBA history, with its inputs and their
 availability. It is experimental: it improved Brier score on the 2025–26
-holdout but missed the calibration gate. The fitted model is private, so the
-panel stays off until you point the app at the reviewed artifact:
-
-```sh
-export MARKETMIND_MM902_FROZEN=/path/to/output/MM-902/58b2c748765ce3b8/frozen.json
-# Windows PowerShell: $env:MARKETMIND_MM902_FROZEN = "C:\path\to\frozen.json"
-```
-
-Only freeze `58b2c748765ce3b8…` is accepted. Without it the panel explains
-why, and everything else works unchanged. `snapshot` then also logs the
+holdout but missed the calibration gate. The reviewed freeze's fitted
+coefficients ship with the repository in
+`marketmind_dashboard/models/mm902-58b2c748765ce3b8-frozen.json`, so the panel
+works in a fresh clone with no setup. To use another copy, set
+`MARKETMIND_MM902_FROZEN` to its path. Only freeze `58b2c748765ce3b8…` is
+accepted; anything else shows a reason in the panel, and everything else works
+unchanged. The row-level holdout forecasts and results stay private. `snapshot` then also logs the
 experimental forecast, and `evaluate` reports Elo versus experimental
 separately from market results. Details: [MM-908](docs/tasks/MM-908.md).
 
