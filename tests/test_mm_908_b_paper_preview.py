@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from datetime import timedelta
 from decimal import Decimal
+from fractions import Fraction
+import copy
 import os
 from pathlib import Path
 import unittest
@@ -48,7 +50,11 @@ class BudgetTest(unittest.TestCase):
             "-5": "cannot be negative", "-0": "cannot be negative",
             "NaN": "finite", "Infinity": "finite",
             "ten dollars": "dollar amount", "1,000": "dollar amount",
+            "1__0.00": "plain dollar amount", "1.234E2": "plain dollar amount", "1e2": "plain dollar amount",
+            "+5": "plain dollar amount", ".5": "plain dollar amount", "5.": "plain dollar amount",
             "10.001": "two decimal places",
+            "1000000.01": "limited to $1,000,000.00",
+            "60499999999999999999999999.99": "limited to $1,000,000.00",
         }
         for text, message in cases.items():
             with self.subTest(text=text), self.assertRaises(pp.BudgetError) as caught:
@@ -115,12 +121,48 @@ class ScenarioTest(unittest.TestCase):
         self.assertEqual(result.loss_if_lose, -result.cost)
         self.assertEqual(result.cost + result.unspent, result.budget)
 
+    def test_floor_is_exact_up_to_the_budget_limit(self):
+        asks = ("55", "54.97", "33.33", "0.0001", "99.99", "1", "100")
+        budgets = ("0.01", "0.54", "1.00", "99.99", "12345.67", "604999.99", "1000000.00")
+        for ask in asks:
+            for budget in budgets:
+                with self.subTest(ask=ask, budget=budget):
+                    result = preview(budget, ask)
+                    exact = Fraction(Decimal(budget)) / (Fraction(Decimal(ask)) / 100)
+                    self.assertEqual(result.contracts, int(exact))  # floor of the exact ratio
+                    self.assertGreaterEqual(result.unspent, 0)
+                    self.assertLess(result.unspent, Decimal(ask) / 100)
+
     def test_large_amounts_display_with_separators(self):
         self.assertEqual(pp.format_money(Decimal("12345.678")), "$12,345.68")
 
 
-def live_slate(*, seen=TIPOFF - timedelta(seconds=30), status=1, close_ind=False, extra=()):
-    payload = scoreboard_payload(*extra)
+SHARED_CLE_GAME = {
+    "gameId": "SYNTHETIC-0002",
+    "gameTimeUTC": "2026-12-02T02:00:00Z",
+    "gameStatus": 1,
+    "gameStatusText": "9:00 pm ET",
+    "homeTeam": {"teamId": 1610612739, "teamName": "Cavaliers", "teamCity": "Cleveland", "teamTricode": "CLE"},
+    "awayTeam": {"teamId": 1610612756, "teamName": "Suns", "teamCity": "Phoenix", "teamTricode": "PHX"},
+}
+
+
+def shared_cle_market() -> dict:
+    """A SYNTHETIC validated PHX at CLE event: a second eligible game that also has a CLE contract."""
+    market = kalshi_payload()
+    market["event"].update(event_ticker="KXNBAGAME-26DEC01PHXCLE", title="Phoenix vs Cleveland",
+                           sub_title="PHX vs CLE (Dec 1)")
+    for item in market["markets"]:
+        item["event_ticker"] = "KXNBAGAME-26DEC01PHXCLE"
+        item["ticker"] = item["ticker"].replace("INDCLE-IND", "PHXCLE-PHX").replace("INDCLE", "PHXCLE")
+        item["rules_primary"] = item["rules_primary"].replace("Indiana", "Phoenix")
+        if item["yes_sub_title"] == "Indiana":
+            item["yes_sub_title"] = "Phoenix"
+    return market
+
+
+def live_slate(*, seen=TIPOFF - timedelta(seconds=30), status=1, close_ind=False, extra=(), shared_cle=False):
+    payload = scoreboard_payload(*extra, *((SHARED_CLE_GAME,) if shared_cle else ()))
     payload["scoreboard"]["games"][0]["gameStatus"] = status
     fetch = fetch_with(payload)
     fetch.responses[nba.SCOREBOARD_URL] = (payload, seen)
@@ -128,6 +170,8 @@ def live_slate(*, seen=TIPOFF - timedelta(seconds=30), status=1, close_ind=False
     if close_ind:
         market["markets"][0]["status"] = "closed"
     fetch.responses[kalshi.event_url("KXNBAGAME-26DEC01INDCLE")] = (market, seen)
+    if shared_cle:
+        fetch.responses[kalshi.event_url("KXNBAGAME-26DEC01PHXCLE")] = (shared_cle_market(), seen)
 
     def forecaster(game):
         return Forecast(game.game_id, seen, Decimal("0.65"), Decimal("0.35"), "nba-elo-v1")
@@ -272,6 +316,38 @@ class DashboardPreviewTest(unittest.TestCase):
             app.run()
             self.assertFalse(app.exception)
             self.assertEqual(self.selection(app).value, "Neither")
+
+    def test_switching_between_eligible_games_that_share_a_team_resets_to_neither(self):
+        seen = TIPOFF - timedelta(minutes=10)
+        slate = live_slate(seen=seen, shared_cle=True)
+        self.assertEqual([len(m.quotes) for m in slate.matchups], [2, 2])  # both games eligible
+        with (patch.object(live, "load_live_slate", lambda **_: slate),
+              patch.object(live, "utc_now", lambda: seen + timedelta(seconds=10))):
+            app = AppTest.from_file(str(APP), default_timeout=20).run()
+            app.radio[0].set_value("Live today").run()
+            first, second = app.selectbox[0].options
+            self.selection(app).set_value("CLE").run()
+            app.selectbox[0].set_value(second).run()
+            self.assertFalse(app.exception)
+            self.assertEqual(self.selection(app).options, ["Neither", "PHX", "CLE"])  # CLE still valid
+            self.assertEqual(self.selection(app).value, "Neither")  # but the game changed
+
+    def test_only_the_selected_team_losing_eligibility_clears_the_selection(self):
+        seen = TIPOFF - timedelta(minutes=10)
+        closed = live_slate(seen=seen, close_ind=True)  # built before patching the loader
+        slates = {"current": live_slate(seen=seen)}
+        with (patch.object(live, "load_live_slate", lambda **_: slates["current"]),
+              patch.object(live, "utc_now", lambda: seen + timedelta(seconds=10))):
+            app = AppTest.from_file(str(APP), default_timeout=20).run()
+            app.radio[0].set_value("Live today").run()
+            self.selection(app).set_value("IND").run()
+            slates["current"] = closed  # IND ask withdrawn; CLE still eligible
+            next(b for b in app.button if b.label == "Refresh live data").click().run()
+            app.run()  # AppTest does not follow st.rerun(); render the refreshed slate
+            self.assertFalse(app.exception)
+            self.assertEqual(self.selection(app).options, ["Neither", "CLE"])
+            self.assertEqual(self.selection(app).value, "Neither")
+            self.assertEqual(self.contracts(app), ["181"])
 
 
 if __name__ == "__main__":

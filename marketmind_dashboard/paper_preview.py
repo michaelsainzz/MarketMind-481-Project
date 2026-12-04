@@ -23,12 +23,17 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
-from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation, localcontext
+import re
 
 from .models import Quote, Team
 
 
 DEFAULT_BUDGET = "100.00"
+MAX_BUDGET = Decimal("1000000.00")
+# Plain dollars: digits, optionally a point and one or two digits. No exponents,
+# separators, underscores or signs; the text is checked before any conversion.
+_BUDGET_TEXT = re.compile(r"\d+(?:\.\d{1,2})?")
 BEFORE_FEES = "Before fees"
 _CENT = Decimal("0.01")
 _HUNDRED = Decimal(100)
@@ -39,22 +44,29 @@ class BudgetError(ValueError):
 
 
 def parse_budget(text: object) -> Decimal:
-    """A nonnegative USD amount with at most two decimal places (``$`` prefix allowed)."""
+    """A USD amount from $0.00 to $1,000,000.00 with at most two decimal places.
+
+    An optional leading ``$`` and surrounding spaces are allowed. Anything else
+    that is not plain digits with an optional one- or two-digit cents part is
+    rejected before conversion, so ``1__0``, ``1.2E2`` or ``1,000`` never
+    become a budget.
+    """
     if not isinstance(text, str) or not text.strip():
         raise BudgetError("Enter a paper budget in dollars, such as 100.00.")
     raw = text.strip()
     if raw.startswith("$"):
         raw = raw[1:].strip()
-    try:
-        amount = Decimal(raw)
-    except InvalidOperation as exc:
-        raise BudgetError("Enter the budget as a dollar amount, such as 100.00.") from exc
-    if not amount.is_finite():
-        raise BudgetError("Enter a finite dollar amount.")
-    if amount < 0 or amount.is_signed():
+    if raw.startswith("-"):
         raise BudgetError("The paper budget cannot be negative.")
-    if amount.as_tuple().exponent < -2:
+    if raw.lower().lstrip("+") in {"nan", "snan", "inf", "infinity"}:
+        raise BudgetError("Enter a finite dollar amount.")
+    if re.fullmatch(r"\d+\.\d{3,}", raw):
         raise BudgetError("Use at most two decimal places (whole cents).")
+    if not _BUDGET_TEXT.fullmatch(raw):
+        raise BudgetError("Enter the budget as a plain dollar amount, such as 100.00.")
+    amount = Decimal(raw)
+    if amount > MAX_BUDGET:
+        raise BudgetError("The paper budget preview is limited to $1,000,000.00.")
     return amount
 
 
@@ -137,11 +149,16 @@ def scenario(budget: Decimal, team: Team, quote: Quote) -> Scenario:
         raise ValueError("an eligible quote must carry a YES ask")
     if budget < 0:
         raise ValueError("budget must be nonnegative")
-    ask = quote.ask_cents / _HUNDRED
-    affordable = int((budget / ask).to_integral_value(rounding=ROUND_DOWN))
-    contracts = affordable
-    if quote.ask_size is not None:
-        contracts = min(contracts, int(quote.ask_size.to_integral_value(rounding=ROUND_DOWN)))
+    if budget > MAX_BUDGET:
+        raise ValueError("budget exceeds the preview limit")
+    # Exact floor: integer division of cents by cents, with precision to spare
+    # (at most 1e8 budget cents over an ask of at least a ten-thousandth of a cent).
+    with localcontext() as context:
+        context.prec = 50
+        affordable = int((budget * _HUNDRED) // quote.ask_cents)
+        contracts = affordable
+        if quote.ask_size is not None:
+            contracts = min(contracts, int(quote.ask_size // 1))
     return Scenario(team, quote.ticker, quote.ask_cents, quote.observed_at, budget,
                     contracts, affordable, quote.ask_size)
 
