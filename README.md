@@ -21,6 +21,7 @@ tracked in [NBA-005](docs/tasks/NBA-005.md).
 - [Verified NBA and Kalshi data sample](docs/tasks/NBA-001.md)
 - [Agent instructions](AGENTS.md) and [PM coordination](docs/ORCHESTRATION.md)
 - [Evaluation plan](docs/EVALUATION.md)
+- [Phase 1 historical data and feature contract](docs/product/MM-901-CONTRACT.md)
 
 ## Run the offline dashboard
 

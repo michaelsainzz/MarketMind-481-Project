@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Iterable
 from datetime import datetime, timedelta
 from decimal import Decimal
 
@@ -54,6 +55,23 @@ def _eligible_finals(
     )
 
 
+def _probabilities(game: Game, results: Iterable[Game], *, neutral: bool) -> tuple[Decimal, Decimal]:
+    """Apply the common Elo math to already sorted and eligible finals."""
+    ratings = defaultdict(lambda: INITIAL_RATING)
+    for result in results:
+        home, away = result.home.code, result.away.code
+        expected = _expected_home(ratings[home], ratings[away], neutral=result.is_neutral is True)
+        actual = int(result.home_score > result.away_score)
+        change = UPDATE_FACTOR * (actual - expected)
+        ratings[home] += change
+        ratings[away] -= change
+
+    probability = _expected_home(ratings[game.home.code], ratings[game.away.code],
+                                 neutral=neutral)
+    home_probability = Decimal(f"{probability:.8f}")
+    return home_probability, Decimal(1) - home_probability
+
+
 def predict(game: Game, schedule: Schedule, *, cutoff: datetime, backtest: bool = False) -> Forecast:
     """Estimate a scheduled game's win probabilities from a season snapshot.
 
@@ -91,17 +109,6 @@ def predict(game: Game, schedule: Schedule, *, cutoff: datetime, backtest: bool 
     if not results:
         raise DataError("no eligible NBA regular-season finals in the schedule snapshot")
 
-    ratings = defaultdict(lambda: INITIAL_RATING)
-    for result in results:
-        home, away = result.home.code, result.away.code
-        expected = _expected_home(ratings[home], ratings[away], neutral=result.is_neutral is True)
-        actual = int(result.home_score > result.away_score)
-        change = UPDATE_FACTOR * (actual - expected)
-        ratings[home] += change
-        ratings[away] -= change
-
-    probability = _expected_home(ratings[game.home.code], ratings[game.away.code],
-                                 neutral=neutral is True)
-    home_probability = Decimal(f"{probability:.8f}")
-    return Forecast(game.game_id, cutoff, home_probability, Decimal(1) - home_probability,
+    home_probability, away_probability = _probabilities(game, results, neutral=neutral is True)
+    return Forecast(game.game_id, cutoff, home_probability, away_probability,
                     MODEL_VERSION, schedule.source)

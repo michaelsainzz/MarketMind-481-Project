@@ -1,0 +1,130 @@
+{
+  "schema_version": "nba-history-input-v1",
+  "source": {
+    "url": "https://example.invalid/mm-901/synthetic-history",
+    "observed_at": "2026-05-01T00:00:00Z"
+  },
+  "games": [
+    {
+      "game_id": "0022599001",
+      "schedule_date": "2025-10-19",
+      "tipoff_utc": "2025-10-20T00:00:00Z",
+      "home_team_id": 1610612737,
+      "away_team_id": 1610612738,
+      "home_score": 101,
+      "away_score": 105,
+      "is_neutral": false
+    },
+    {
+      "game_id": "0022599002",
+      "schedule_date": "2025-10-21",
+      "tipoff_utc": "2025-10-22T00:00:00Z",
+      "home_team_id": 1610612738,
+      "away_team_id": 1610612737,
+      "home_score": 102,
+      "away_score": 106,
+      "is_neutral": false
+    },
+    {
+      "game_id": "0022599003",
+      "schedule_date": "2025-10-23",
+      "tipoff_utc": "2025-10-24T00:00:00Z",
+      "home_team_id": 1610612737,
+      "away_team_id": 1610612738,
+      "home_score": 103,
+      "away_score": 104,
+      "is_neutral": false
+    },
+    {
+      "game_id": "0022599004",
+      "schedule_date": "2025-10-25",
+      "tipoff_utc": "2025-10-26T00:00:00Z",
+      "home_team_id": 1610612738,
+      "away_team_id": 1610612737,
+      "home_score": 104,
+      "away_score": 105,
+      "is_neutral": null
+    },
+    {
+      "game_id": "0022599005",
+      "schedule_date": "2025-10-27",
+      "tipoff_utc": "2025-10-28T00:00:00Z",
+      "home_team_id": 1610612737,
+      "away_team_id": 1610612738,
+      "home_score": 105,
+      "away_score": 106,
+      "is_neutral": false
+    },
+    {
+      "game_id": "0022599006",
+      "schedule_date": "2025-10-29",
+      "tipoff_utc": "2025-10-30T00:00:00Z",
+      "home_team_id": 1610612738,
+      "away_team_id": 1610612737,
+      "home_score": 106,
+      "away_score": 104,
+      "is_neutral": false
+    },
+    {
+      "game_id": "0022599007",
+      "schedule_date": "2025-10-31",
+      "tipoff_utc": "2025-11-01T00:00:00Z",
+      "home_team_id": 1610612737,
+      "away_team_id": 1610612738,
+      "home_score": 107,
+      "away_score": 105,
+      "is_neutral": false
+    },
+    {
+      "game_id": "0022599008",
+      "schedule_date": "2025-11-02",
+      "tipoff_utc": "2025-11-03T00:00:00Z",
+      "home_team_id": 1610612738,
+      "away_team_id": 1610612737,
+      "home_score": 108,
+      "away_score": 106,
+      "is_neutral": false
+    },
+    {
+      "game_id": "0022599009",
+      "schedule_date": "2025-11-04",
+      "tipoff_utc": "2025-11-05T00:00:00Z",
+      "home_team_id": 1610612737,
+      "away_team_id": 1610612738,
+      "home_score": 109,
+      "away_score": 104,
+      "is_neutral": false
+    },
+    {
+      "game_id": "0022599010",
+      "schedule_date": "2025-11-06",
+      "tipoff_utc": "2025-11-07T00:00:00Z",
+      "home_team_id": 1610612738,
+      "away_team_id": 1610612737,
+      "home_score": 110,
+      "away_score": 105,
+      "is_neutral": false
+    },
+    {
+      "game_id": "0022599011",
+      "schedule_date": "2025-11-08",
+      "tipoff_utc": "2025-11-09T00:00:00Z",
+      "home_team_id": 1610612737,
+      "away_team_id": 1610612738,
+      "home_score": 111,
+      "away_score": 106,
+      "is_neutral": false
+    },
+    {
+      "game_id": "0022599012",
+      "schedule_date": "2025-11-10",
+      "tipoff_utc": "2025-11-11T00:00:00Z",
+      "home_team_id": 1610612738,
+      "away_team_id": 1610612737,
+      "home_score": 112,
+      "away_score": 104,
+      "is_neutral": true
+    }
+  ],
+  "synthetic": true
+}
