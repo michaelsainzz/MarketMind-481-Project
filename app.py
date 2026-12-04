@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 
 import streamlit as st
 
-from marketmind_dashboard import experimental, kalshi, live, replay
+from marketmind_dashboard import experimental, kalshi, live, market_comparison as mc, replay
 from marketmind_dashboard.matching import current_quotes
 from marketmind_dashboard.models import DataError, Forecast, Game, MarketEvent, Matchup, MatchState, Quote
 from marketmind_dashboard.nba import Schedule, ScoreboardScore, fetch_schedule
@@ -198,6 +198,8 @@ def render_matchup(
     if market_source:
         st.caption(f"Kalshi observation · {eastern_time(market_source.observed_at)}")
 
+    render_comparison(matchup, pilot, is_replay=is_replay, started=started)
+
     with st.expander("Sources"):
         if game.source:
             st.link_button("View NBA matchup source", game.source.url)
@@ -210,6 +212,91 @@ def render_matchup(
         if market_source:
             st.link_button("View Kalshi event data", market_source.url)
             st.caption(f"Kalshi observation · {eastern_time(market_source.observed_at)}")
+
+
+def age_text(age) -> str:
+    seconds = int(age.total_seconds())
+    return f"{seconds} s" if seconds < 120 else f"{seconds // 60} min {seconds % 60} s"
+
+
+def render_comparison(
+    matchup: Matchup,
+    pilot: tuple[experimental.ExperimentalForecast | None, str | None],
+    *,
+    is_replay: bool,
+    started: bool,
+) -> None:
+    """MM-908-A: each team's two forecasts beside its own YES ask. Read-only; no recommendation."""
+    st.header("Compare forecasts with Kalshi")
+    if started:
+        st.info("Withdrawn: forecast-to-price comparisons are pregame only and the game has started.")
+        return
+    game = matchup.game
+    result, pilot_issue = pilot
+    statistical = result.forecast if result is not None else None
+    quotes = matchup.quotes if matchup.state is MatchState.MATCHED else {}
+    if is_replay:
+        when = mc.replay_comparison_time(game, quotes.values(), (matchup.forecast, statistical))
+    else:
+        when = live.utc_now()
+    comparison = mc.compare(
+        game, quotes, matchup.forecast, statistical,
+        comparison_time=when, historical=is_replay,
+        elo_issue=matchup.forecast_issue, experimental_issue=pilot_issue,
+        market_issue=None if matchup.state is MatchState.MATCHED else matchup.detail,
+    )
+    if when is not None:
+        label = "Historical comparison time" if is_replay else "Compared at"
+        st.caption(f"{label} · {eastern_time(when)}")
+    if comparison.issue:
+        st.warning(comparison.issue)
+    st.table([
+        {
+            "Team": row.team.code,
+            "Elo": mc.format_probability(row.elo.probability),
+            "Experimental": mc.format_probability(row.experimental.probability),
+            "Exp. − Elo": mc.format_pp(row.gap_pp),
+            "YES ask": mc.format_cents(row.quote.ask_cents) if row.quote else "Unavailable",
+            "Elo gross edge": mc.format_pp(row.elo.edge_pp),
+            "Exp. gross edge": mc.format_pp(row.experimental.edge_pp),
+        }
+        for row in comparison.rows
+    ])
+    st.caption(f"{mc.GROSS_LABEL}. Gross edge = model probability − YES ask, in percentage points. "
+               f"Fees and slippage can erase an apparent edge; see the "
+               f"[Kalshi fee schedule]({mc.FEE_SCHEDULE_URL}). "
+               "This is a comparison, not a recommendation or a promise of a fill or return.")
+    for model in mc.MODELS:
+        st.markdown(f"**{mc.MODEL_LABELS[model]}** · {comparison.verdicts[model]}")
+    if comparison.shared_verdict:
+        st.markdown(f"**Both models** · {comparison.shared_verdict}")
+    st.caption("The experimental estimate missed the MM-902 holdout calibration gate, "
+               "and its live calibration is unmeasured.")
+    with st.expander("Expected gross P&L and liquidity"):
+        st.table([
+            {
+                "Contract": row.quote.ticker if row.quote else row.team.code,
+                "Elo P&L / contract": mc.format_dollars(row.elo.pnl_dollars),
+                "Exp. P&L / contract": mc.format_dollars(row.experimental.pnl_dollars),
+                "Liquidity": row.liquidity if row.quote else "—",
+                "Quote observed": (f"{eastern_time(row.quote.observed_at)}"
+                                   + (f" ({age_text(row.quote_age)} old)" if row.quote_age is not None else ""))
+                                  if row.quote else "—",
+            }
+            for row in comparison.rows
+        ])
+        st.caption("Expected gross P&L assumes a $1 winner payout and one contract filled at the observed "
+                   "ask. With unverified liquidity it is conditional on that fill. Quotes can change "
+                   "before a fill. Below one contract of size, the one-contract figure is withheld.")
+        for row in comparison.rows:
+            notes = {
+                "YES ask": row.quote_issue,
+                "Exp. − Elo": row.gap_issue if row.gap_pp is None and not comparison.issue else None,
+                **{f"{mc.MODEL_LABELS[m]} edge": row.cell(m).issue for m in mc.MODELS},
+            }
+            reasons = sorted({f"{key}: {text}" for key, text in notes.items() if text and text != comparison.issue})
+            if reasons:
+                st.caption(f"{row.team.code} · " + " · ".join(reasons))
 
 
 def show_replay() -> None:
