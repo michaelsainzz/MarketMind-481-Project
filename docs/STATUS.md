@@ -4,8 +4,8 @@
 See [course scope](PROJECT.md) and the [NBA-005 verification and December 1
 backtest](tasks/NBA-005.md). The release candidate was checked in a fresh
 Python 3.11 environment. The December 1 accessible logs contain no eligible pregame
-Elo forecast. A live pregame window and prospective forecast sample remain
-evidence gaps for measuring predictive performance.
+Elo forecast. Two December 4 pregame observations now provide initial
+prospective evidence. Outcomes and a larger paired sample are pending.
 
 ## Phase 1 build queue
 
@@ -17,14 +17,15 @@ criteria. The December 8 course release remains Phase 0.
 | [MM-901](tasks/MM-901.md) | Versioned NBA pregame data | NBA-002, NBA-006 | Complete in [PR #15](https://github.com/michaelsainzz/MarketMind-481-Project/pull/15) (`917fae8`). Four verified seasons, 4,920 games and a reproducible private bundle. |
 | [MM-902](tasks/MM-902.md) / [MM-902-A](tasks/MM-902-A.md) | Frozen forecast and paired historical evaluation | MM-901, NBA-006 | Complete in [PR #19](https://github.com/michaelsainzz/MarketMind-481-Project/pull/19) (`48d0e4b`), with the evaluator from [PR #17](https://github.com/michaelsainzz/MarketMind-481-Project/pull/17) (`23ac7c6`). Brier improved against both Elo references. The calibration safeguard was missed. The model stays experimental. |
 | [MM-902-B](tasks/MM-902-B.md) | Calibration diagnostics and protocol | MM-902, MM-901 private bundle | Complete in [PR #20](https://github.com/michaelsainzz/MarketMind-481-Project/pull/20) (`a27865a`). Diagnostic rework preserves the frozen model and original holdout. The proposed v2 screen covers global calibration. |
-| [MM-908](tasks/MM-908.md) | Experimental forecast alongside Elo and Kalshi, with paired export | NBA-004, NBA-006, MM-902 | Complete in [PR #21](https://github.com/michaelsainzz/MarketMind-481-Project/pull/21) (`c39de90`). Real-artifact replay and time-controlled live serving verified. Actual public pregame evidence is pending. |
-| [MM-908-A](tasks/MM-908-A.md) | Per-team model-to-ask comparisons and estimated gross edge | MM-908, validated pregame quotes | Plan complete. Ready for Michael to assign Claude. |
+| [MM-908](tasks/MM-908.md) | Experimental forecast alongside Elo and Kalshi, with paired export | NBA-004, NBA-006, MM-902 | Complete in [PR #21](https://github.com/michaelsainzz/MarketMind-481-Project/pull/21) (`c39de90`). Real-artifact replay and time-controlled live serving verified. December 4 public pregame verification is recorded in the MM-908-A task. |
+| [MM-908-A](tasks/MM-908-A.md) | Per-team model-to-ask comparisons and estimated gross edge | MM-908, validated pregame quotes | Complete in [PR #23](https://github.com/michaelsainzz/MarketMind-481-Project/pull/23). Verified on the reviewed freeze in replay and two public pregame matchups. |
 
-Phase 1 engineering has a merged experimental dashboard. The demo replay uses
-the reviewed private MM-902 model. A December 4 public check found three
-completed games and zero eligible prospective rows. Verify one eligible
-public pregame run with timestamped paired forecasts and quotes, then resolve
-observations against NBA finals. The December 8 course scope remains Phase 0.
+The Phase 1 experimental dashboard shows per-team gross comparisons with
+matched Kalshi YES asks. The reviewed private MM-902 model reproduced the
+demo replay. A December 4 check captured matched quotes and both forecasts
+before tipoff for Philadelphia–Atlanta and San Antonio–Dallas. Outcome
+resolution and broader prospective evaluation remain pending. The December 8
+course scope remains Phase 0.
 
 <a name="phase-0-build-queue"></a>
 
@@ -36,7 +37,7 @@ observations against NBA finals. The December 8 course scope remains Phase 0.
 | [NBA-002](tasks/NBA-002.md) | Shared records, public reads and deterministic pregame matching | NBA-001 | Complete in [PR #4](https://github.com/michaelsainzz/MarketMind-481-Project/pull/4). Separate review and failure cases passed |
 | [NBA-003](tasks/NBA-003.md) | Live slate, observation log, outcome evaluation and optional local ledger | NBA-002 | Complete in [PR #9](https://github.com/michaelsainzz/MarketMind-481-Project/pull/9). Separate review and combined application checks passed |
 | [NBA-004](tasks/NBA-004.md) | Streamlit matchup view and replay | NBA-002; live extension via NBA-003 | Complete. Replay in PR #4, Live today in PR #9, Elo in PR #11, combined rehearsal in NBA-005 |
-| [NBA-005](tasks/NBA-005.md) | Verify combined release, rehearse dashboard and report observed sample | NBA-002/003/004/006 | Release verification complete. Public post-tipoff and fixture pregame paths checked. Prospective sample empty |
+| [NBA-005](tasks/NBA-005.md) | Verify combined release, rehearse dashboard and report observed sample | NBA-002/003/004/006 | Release verification complete. Public post-tipoff and fixture pregame paths checked for the rehearsal. The December 4 paired sample is recorded above. |
 | [NBA-006](tasks/NBA-006.md) | Implement and connect chronological Elo, replay and CSV | NBA-002/003/004 | Complete in [PR #11](https://github.com/michaelsainzz/MarketMind-481-Project/pull/11). Separate review, 81 tests and an independent Elo recomputation passed |
 
 For the shared data shape, carry the NBA game ID, schedule date, UTC tipoff,

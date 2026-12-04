@@ -110,21 +110,21 @@ No new data source or model dependency was installed for the plan.
 
 ## MM-908-A — Model-to-market comparison
 
-MM-908-A is ready for Michael to assign. Follow the
-[task record](../tasks/MM-908-A.md). Compare each team's eligible Elo and
-experimental probabilities with its own matched Kalshi YES ask. Show signed
-gross gaps, freshness, liquidity and missing coverage. Keep fees and fill
-assumptions visible. Prices stay downstream from the forecasts. This Phase 1
-child is outside the December 8 Phase 0 release gate.
+[MM-908-A](../tasks/MM-908-A.md) displays each team's eligible Elo and
+experimental probabilities beside its own matched Kalshi YES ask. It shows
+signed gross gaps, quote freshness, liquidity and missing coverage, with
+fee and fill assumptions. Prices stay downstream from the forecasts.
+[PR #23](https://github.com/michaelsainzz/MarketMind-481-Project/pull/23)
+verified the private-artifact replay and two eligible public pregame matchups.
+The December 8 Phase 0 release gate remains unchanged.
 
 ## Phase 1 closeout evidence
 
-The calibration and dashboard changes are merged. The integrated regression
-suite and private-artifact replay passed. Verify one eligible live pregame path
-with the real artifact, including observed cutoffs and tipoff withdrawal.
-Freeze the collection protocol
-and log aligned forecast/quote observations before tipoff. Resolve them against
-NBA finals and report paired counts, coverage, scores and uncertainty separately
-from replay. Complete the MM-908-A comparison under its own review. A full
-2026–27 reconstructed confirmation and prospective model promotion require
-additional evidence beyond the December 8 demonstration.
+The integrated regression suite and private-artifact replay passed. The
+December 4 public pregame check recorded two eligible games, and a
+controlled-clock test verified withdrawal at tipoff and confirmed start.
+Resolve the recorded observations against NBA finals. Freeze the collection
+protocol for a larger sample and report paired counts, coverage, scores and
+uncertainty separately from replay. A full 2026–27 reconstructed confirmation
+and prospective model promotion require additional evidence beyond the
+December 8 demonstration.
