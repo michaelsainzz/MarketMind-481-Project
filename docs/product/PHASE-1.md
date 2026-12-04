@@ -120,11 +120,13 @@ The December 8 Phase 0 release gate remains unchanged.
 
 ## MM-908-B — Paper budget and payout preview
 
-[MM-908-B](../tasks/MM-908-B.md) is ready for assignment. Add a read-only
-preview for one hypothetical position, with the cost, win payout, win profit
-and loss at the team’s observed YES ask. A user can compare both teams or
-choose neither. Paper positions, settlement and bankroll tracking remain
-future work.
+[MM-908-B](../tasks/MM-908-B.md) adds a read-only preview for one
+hypothetical position. For each eligible team it shows whole contracts, cost,
+win payout, win profit and loss at the team’s observed YES ask, before fees.
+A user can compare both teams or choose neither. It reuses the MM-908-A
+eligibility gates and withdraws at tipoff. [PR #25](https://github.com/michaelsainzz/MarketMind-481-Project/pull/25)
+merged after independent Codex review. Paper positions, settlement and
+bankroll tracking remain future work.
 
 ## Phase 1 closeout evidence
 
