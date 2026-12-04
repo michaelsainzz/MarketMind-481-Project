@@ -1,0 +1,54 @@
+# MM-909 dashboard theme. Palette and type rationale: docs/tasks/MM-909.md.
+
+[theme]
+font = "Atkinson Hyperlegible Next:https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:wght@400;500;700&display=swap, sans-serif"
+headingFont = "Big Shoulders Display:https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@600;700;800&display=swap, sans-serif"
+headingFontWeights = [800, 700, 700, 600, 600, 600]
+headingFontSizes = ["2.75rem", "1.85rem", "1.35rem", "1.15rem", "1rem", "0.95rem"]
+baseFontSize = 15
+baseRadius = "0.375rem"
+buttonRadius = "0.375rem"
+metricValueFontSize = "2.4rem"
+metricValueFontWeight = 700
+showWidgetBorder = true
+showSidebarBorder = true
+chartCategoricalColors = ["#2B5C9E", "#12877D", "#A9661C"]
+
+[theme.light]
+primaryColor = "#2B5C9E"
+backgroundColor = "#EDF0F3"
+secondaryBackgroundColor = "#FFFFFF"
+textColor = "#15243B"
+linkColor = "#2B5C9E"
+borderColor = "#CBD3DC"
+dataframeBorderColor = "#D9DFE6"
+dataframeHeaderBackgroundColor = "#E3E8EE"
+blueColor = "#2B5C9E"
+greenColor = "#12877D"
+orangeColor = "#A9661C"
+
+[theme.light.sidebar]
+backgroundColor = "#E3E8EE"
+secondaryBackgroundColor = "#FFFFFF"
+borderColor = "#CBD3DC"
+
+[theme.dark]
+primaryColor = "#7FA6DE"
+backgroundColor = "#0F1A2B"
+secondaryBackgroundColor = "#17263B"
+textColor = "#E4EAF1"
+linkColor = "#8DB2E6"
+borderColor = "#2A3B54"
+dataframeBorderColor = "#2A3B54"
+dataframeHeaderBackgroundColor = "#1C2D45"
+blueColor = "#7FA6DE"
+greenColor = "#4DC2B4"
+orangeColor = "#E0A35A"
+
+[theme.dark.sidebar]
+backgroundColor = "#0B1422"
+secondaryBackgroundColor = "#17263B"
+borderColor = "#2A3B54"
+
+[client]
+toolbarMode = "minimal"
