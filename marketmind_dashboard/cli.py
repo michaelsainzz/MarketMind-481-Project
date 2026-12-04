@@ -37,18 +37,20 @@ def _snapshot(args: argparse.Namespace) -> int:
     frozen, frozen_reason = experimental.configured_model()
     pilots: dict[str, experimental.ExperimentalForecast] = {}
     if args.replay:
-        matchup = replay.load_replay(replay.DEFAULT_SNAPSHOT, history_path=replay.DEFAULT_HISTORY)
+        matchup, schedule = replay.load_replay_with_history(
+            replay.DEFAULT_SNAPSHOT, history_path=replay.DEFAULT_HISTORY)
         matchups, mode, notes = [matchup], "replay", {}
         if matchup.forecast_issue:
             notes[matchup.game.game_id] = f"forecast unavailable: {matchup.forecast_issue}"
         if frozen is not None:
             result, issue = experimental.for_game(
-                frozen, matchup.game, load_saved_schedule(replay.DEFAULT_HISTORY), matchup.forecast,
+                frozen, matchup.game, schedule, matchup.forecast,
                 backtest=True)
             if result is not None:
                 pilots[matchup.game.game_id] = result
             elif issue:
-                notes[matchup.game.game_id] = f"experimental {issue}"
+                game_id = matchup.game.game_id
+                notes[game_id] = "; ".join(filter(None, (notes.get(game_id), f"experimental: {issue}")))
     else:
         slate = live.load_live_slate(schedule_loader=fetch_schedule, experimental_model=frozen)
         matchups, mode, notes = list(slate.matchups), "live", dict(slate.errors)

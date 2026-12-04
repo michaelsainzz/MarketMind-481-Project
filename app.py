@@ -10,7 +10,7 @@ import streamlit as st
 from marketmind_dashboard import experimental, kalshi, live, replay
 from marketmind_dashboard.matching import current_quotes
 from marketmind_dashboard.models import DataError, Forecast, Game, MarketEvent, Matchup, MatchState, Quote
-from marketmind_dashboard.nba import Schedule, ScoreboardScore, fetch_schedule, load_saved_schedule
+from marketmind_dashboard.nba import Schedule, ScoreboardScore, fetch_schedule
 
 
 EASTERN = ZoneInfo("America/New_York")
@@ -214,23 +214,22 @@ def render_matchup(
 
 def show_replay() -> None:
     try:
-        matchup = replay.load_replay(replay.DEFAULT_SNAPSHOT, history_path=replay.DEFAULT_HISTORY)
+        matchup, schedule = replay.load_replay_with_history(
+            replay.DEFAULT_SNAPSHOT, history_path=replay.DEFAULT_HISTORY)
     except replay.ReplayError as error:
         st.error(str(error))
         return
     st.badge(f"Replay · {matchup.game.schedule_date:%b %d, %Y}", color="blue")
     st.selectbox("Matchup", [matchup.game.label])
-    render_matchup(matchup, is_replay=True, pilot=replay_experimental(matchup))
+    render_matchup(matchup, is_replay=True, pilot=replay_experimental(matchup, schedule))
 
 
-def replay_experimental(matchup: Matchup) -> tuple[experimental.ExperimentalForecast | None, str | None]:
+def replay_experimental(
+    matchup: Matchup, schedule: Schedule | None,
+) -> tuple[experimental.ExperimentalForecast | None, str | None]:
     frozen, reason = experimental_model()
     if frozen is None:
         return None, reason
-    try:
-        schedule = load_saved_schedule(replay.DEFAULT_HISTORY)
-    except DataError as error:
-        return None, f"Forecast unavailable: {error}."
     return experimental.for_game(frozen, matchup.game, schedule, matchup.forecast, backtest=True)
 
 

@@ -21,10 +21,9 @@ valid pair. Each game counts at most once per metric.
 
 Experimental forecast (MM-908). Rows may also carry the MM-902 experimental
 forecast in its own ``experimental_*`` columns with its model version, freeze
-ID, cutoff and missing inputs. It qualifies under the same pregame rules as
-Elo. Elo-versus-experimental results come from :func:`compare_models`, on the
-latest row holding both forecasts per game, and are reported separately from
-market coverage.
+ID, cutoff and missing inputs. Elo-versus-experimental results use the
+latest eligible pair per game with the reviewed freeze, the shared cutoff
+and history provenance. Results are reported separately from market coverage.
 
 Price basis: Kalshi YES ask in cents. The market favorite is the team with the
 higher YES ask; equal asks are a tie and are excluded (and counted). For the
@@ -43,7 +42,8 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import TYPE_CHECKING, Iterable, Mapping, Sequence
 
-from .models import NBA_FINAL, NBA_SCHEDULED, DataError, Game, Matchup, MatchState
+from . import elo
+from .models import NBA_FINAL, NBA_SCHEDULED, DataError, Game, Matchup, MatchState, Source, _probability_pair
 
 
 if TYPE_CHECKING:
@@ -148,15 +148,27 @@ class Observation:
 
     @property
     def has_experimental(self) -> bool:
-        """A complete experimental forecast under the same pregame rules as Elo."""
-        if (self.experimental_home_win_probability is None
-                or self.experimental_away_win_probability is None
-                or self.experimental_cutoff is None or self.experimental_cutoff >= self.tipoff
-                or not self.experimental_model_version or not self.experimental_freeze_id):
+        """The reviewed experimental forecast qualifies as a pair with this row's Elo forecast."""
+        if self.experimental_model_version is None or not self.has_forecast:
             return False
-        if self.mode == "live" and self.experimental_cutoff > self.logged_at:
+
+        # The MM-902 experiment imports the Phase 0 evaluator through forecast_evaluation.
+        from .experimental import MODEL_VERSION, REVIEWED_FREEZE_ID
+
+        cutoff = self.forecast_cutoff
+        source_time = self.forecast_source_observed_at
+        if (self.model_version != elo.MODEL_VERSION or self.experimental_model_version != MODEL_VERSION
+                or self.experimental_freeze_id != REVIEWED_FREEZE_ID or self.experimental_cutoff != cutoff
+                or not self.nba_observed_at <= cutoff <= self.logged_at
+                or source_time is None or source_time > self.logged_at):
             return False
-        return self.pregame_issue is None
+        try:
+            Source(self.forecast_source_url, source_time)
+            _probability_pair(self.home_win_probability, self.away_win_probability)
+            _probability_pair(self.experimental_home_win_probability, self.experimental_away_win_probability)
+        except ValueError:
+            return False
+        return True
 
     @property
     def is_pregame_market(self) -> bool:
@@ -193,10 +205,13 @@ def observation_from_matchup(
     if mode == "live" and not game.is_pregame(logged_at):
         forecast = None
         experimental = None
-    if experimental is not None and experimental.forecast.game_id != game.game_id:
-        raise DataError("the experimental forecast belongs to a different game")
     pilot = experimental.forecast if experimental else None
     history_source = forecast.source if forecast else None
+    if pilot is not None:
+        if pilot.game_id != game.game_id:
+            raise DataError("the experimental forecast belongs to a different game")
+        if forecast is None or pilot.cutoff != forecast.cutoff or pilot.source != history_source:
+            raise DataError("the experimental forecast must share Elo's cutoff and history")
     return Observation(
         logged_at=logged_at,
         mode=mode,
@@ -440,7 +455,7 @@ def select_samples(observations: Sequence[Observation], *, include_replay: bool 
             _keep_latest(forecast, row, _forecast_key)
         if has_market and has_forecast:
             _keep_latest(paired, row, _market_key)
-        if has_forecast and row.has_experimental:
+        if row.has_experimental:
             _keep_latest(models, row, _forecast_key)
     return Samples(market, forecast, paired, replay_skipped, models)
 
@@ -655,8 +670,9 @@ class ModelComparison:
     experimental_versions: tuple[str, ...]
 
     def lines(self) -> list[str]:
-        def rate(correct: int) -> str:
-            return f"{correct}/{self.resolved}" if self.resolved else "0/0"
+        def rate(correct: int, ties: int) -> str:
+            picks = self.resolved - ties
+            return f"{correct}/{picks}" if picks else "n/a"
 
         def brier(value: Decimal | None) -> str:
             return f"{value:.4f}" if value is not None else "n/a"
@@ -665,8 +681,8 @@ class ModelComparison:
         return [
             f"Elo vs experimental ({versions}): {self.games_with_both} games with both forecasts "
             f"in one pregame observation; resolved {self.resolved}",
-            f"  Favorite won: Elo {rate(self.elo_correct)} (ties {self.elo_ties}), experimental "
-            f"{rate(self.experimental_correct)} (ties {self.experimental_ties}); Brier: Elo "
+            f"  Favorite won: Elo {rate(self.elo_correct, self.elo_ties)} (ties {self.elo_ties}), experimental "
+            f"{rate(self.experimental_correct, self.experimental_ties)} (ties {self.experimental_ties}); Brier: Elo "
             f"{brier(self.elo_brier)}, experimental {brier(self.experimental_brier)} (n={self.resolved})",
             "  Reported separately from market coverage. The experimental model is not promoted.",
         ]

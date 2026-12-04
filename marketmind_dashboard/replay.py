@@ -9,7 +9,7 @@ from . import elo
 from .kalshi import parse_event
 from .matching import match_game
 from .models import DataError, Matchup
-from .nba import load_saved_schedule, parse_scoreboard
+from .nba import Schedule, load_saved_schedule, parse_scoreboard
 
 
 DEFAULT_SNAPSHOT = (
@@ -25,6 +25,15 @@ class ReplayError(ValueError):
 
 
 def load_replay(path: Path, *, history_path: Path | None = None) -> Matchup:
+    """Load the saved matchup and optionally its Elo backtest."""
+    matchup, _ = load_replay_with_history(path, history_path=history_path)
+    return matchup
+
+
+def load_replay_with_history(
+    path: Path, *, history_path: Path | None = None,
+) -> tuple[Matchup, Schedule | None]:
+    """Return the matchup and the schedule snapshot if it could be loaded."""
     try:
         snapshot = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
@@ -57,10 +66,11 @@ def load_replay(path: Path, *, history_path: Path | None = None) -> Matchup:
         pass
 
     if history_path is None:
-        return match_game(game, event)
+        return match_game(game, event), None
+    schedule = None
     try:
         schedule = load_saved_schedule(history_path)
         forecast = elo.predict(game, schedule, cutoff=parsed.source.observed_at, backtest=True)
     except DataError as exc:
-        return replace(match_game(game, event), forecast_issue=str(exc))
-    return match_game(game, event, forecast=forecast)
+        return replace(match_game(game, event), forecast_issue=str(exc)), schedule
+    return match_game(game, event, forecast=forecast), schedule

@@ -222,8 +222,10 @@ class DashboardPilotTest(unittest.TestCase):
             return AppTest.from_file(str(APP), default_timeout=20).run()
 
     def test_replay_shows_both_forecasts_separately_from_prices(self):
-        with patch.object(experimental, "REVIEWED_FREEZE_ID", self.freeze_id):
+        with (patch.object(experimental, "REVIEWED_FREEZE_ID", self.freeze_id),
+              patch.object(replay, "load_saved_schedule", wraps=nba.load_saved_schedule) as read_history):
             app = self.open_replay({experimental.ARTIFACT_ENV: str(self.path)})
+        read_history.assert_called_once_with(replay.DEFAULT_HISTORY)
         self.assertFalse(app.exception)
         headers = [item.value for item in app.header]
         self.assertEqual(headers[:3], ["Elo Win Forecast", experimental.PANEL_TITLE, "Kalshi prices"])
@@ -237,6 +239,17 @@ class DashboardPilotTest(unittest.TestCase):
         self.assertIn("Not model inputs", captions)
         inputs = app.table[0].value
         self.assertEqual(list(inputs["Status"]), ["available"] * 5)
+
+    def test_missing_replay_history_keeps_the_market(self):
+        with (patch.object(experimental, "REVIEWED_FREEZE_ID", self.freeze_id),
+              patch.object(replay, "DEFAULT_HISTORY", self.path.with_name("missing.json"))):
+            app = self.open_replay({experimental.ARTIFACT_ENV: str(self.path)})
+        self.assertFalse(app.exception)
+        info = " ".join(item.value for item in app.info)
+        self.assertIn("Could not read schedule file", info)
+        self.assertIn("NBA final-score history is unavailable", info)
+        self.assertEqual({item.label: item.value for item in app.metric},
+                         {"Indiana Pacers": "47¢", "Cleveland Cavaliers": "55¢"})
 
     def test_unconfigured_or_unreviewed_artifact_shows_a_reason_and_keeps_elo(self):
         app = self.open_replay({})
@@ -279,21 +292,23 @@ class DashboardPilotTest(unittest.TestCase):
             self.assertEqual(len(withdrawn), 2)  # Elo and experimental panels
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class PairedExportTest(unittest.TestCase):
     """Observation-log export with distinct model IDs and row-level provenance."""
 
     def experimental_row(self, home="0.7", **changes):
-        from tests.test_nba_003_evaluation import forecast, real_row
+        from tests.test_nba_003_evaluation import real_row
 
-        base = real_row(**forecast("0.6"))
+        base = real_row()
         fields = {
+            "model_version": elo.MODEL_VERSION,
+            "forecast_cutoff": base.nba_observed_at,
+            "home_win_probability": Decimal("0.6"),
+            "away_win_probability": Decimal("0.4"),
+            "forecast_source_url": nba.SCHEDULE_URL,
+            "forecast_source_observed_at": base.nba_observed_at - timedelta(seconds=1),
             "experimental_model_version": experimental.MODEL_VERSION,
-            "experimental_freeze_id": "f" * 64,
-            "experimental_cutoff": base.forecast_cutoff,
+            "experimental_freeze_id": experimental.REVIEWED_FREEZE_ID,
+            "experimental_cutoff": base.nba_observed_at,
             "experimental_home_win_probability": Decimal(home),
             "experimental_away_win_probability": Decimal(1) - Decimal(home),
             "experimental_missing_inputs": "win_rate_diff_10=insufficient_history",
@@ -332,6 +347,39 @@ class PairedExportTest(unittest.TestCase):
         recorded_late = self.experimental_row(logged_at=self.experimental_row().tipoff)
         self.assertFalse(recorded_late.has_experimental)
 
+    def test_imported_invalid_pairs_leave_the_older_valid_pair_eligible(self):
+        from marketmind_dashboard import evaluation
+
+        row = self.experimental_row()
+        other_cutoff = row.forecast_cutoff + timedelta(minutes=1)
+        variants = (
+            {"experimental_cutoff": other_cutoff},
+            {"model_version": "not-elo"},
+            {"experimental_model_version": mm902.REFERENCES[1]},
+            {"experimental_freeze_id": "f" * 64},
+            {"forecast_source_url": "missing"},
+            {"forecast_source_observed_at": None},
+            {"forecast_source_observed_at": other_cutoff},
+            {"forecast_cutoff": row.forecast_cutoff - timedelta(minutes=1),
+             "experimental_cutoff": row.forecast_cutoff - timedelta(minutes=1),
+             "forecast_source_observed_at": row.forecast_cutoff - timedelta(minutes=2)},
+            {"experimental_home_win_probability": Decimal("NaN")},
+            {"experimental_away_win_probability": Decimal("1.2")},
+            {"experimental_home_win_probability": Decimal("0.9")},
+            {"away_win_probability": Decimal("0")},
+        )
+        later = replace(row, logged_at=row.logged_at + timedelta(seconds=1))
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "observations.csv"
+            evaluation.append_observations(path, [row, *(replace(later, **fields) for fields in variants)])
+            valid, *invalid = evaluation.read_observations(path)
+        for fields, candidate in zip(variants, invalid):
+            with self.subTest(fields=fields):
+                self.assertFalse(candidate.has_experimental)
+                samples = evaluation.select_samples([candidate, valid])
+                self.assertEqual(samples.models[row.game_id], valid)
+                self.assertEqual(samples.market[row.game_id], candidate)
+
     def test_live_row_drops_both_forecasts_after_tipoff(self):
         from marketmind_dashboard import evaluation
 
@@ -351,6 +399,12 @@ class PairedExportTest(unittest.TestCase):
         self.assertEqual(before.experimental_cutoff, before.forecast_cutoff)
         self.assertIsNone(after.experimental_home_win_probability)
         self.assertIsNone(after.home_win_probability)
+        other_history = replace(pilot.forecast.source, url="https://example.com/other")
+        different_source = replace(pilot, forecast=replace(pilot.forecast, source=other_history))
+        with self.assertRaisesRegex(DataError, "must share Elo's cutoff and history"):
+            evaluation.observation_from_matchup(
+                matchup, logged_at=matchup.game.tipoff - timedelta(minutes=5), mode="live",
+                experimental=different_source)
 
     def test_model_comparison_is_paired_and_separate_from_market(self):
         from marketmind_dashboard import evaluation
@@ -367,6 +421,22 @@ class PairedExportTest(unittest.TestCase):
         self.assertEqual(comparison.experimental_brier, (Decimal("0.09") + Decimal("0.49")) / 2)
         self.assertIn("separately from market coverage", " ".join(comparison.lines()))
 
+    def test_favorite_denominators_exclude_each_models_ties(self):
+        from marketmind_dashboard import evaluation
+        from tests.test_nba_003_evaluation import outcome
+
+        row = self.experimental_row("0.5")
+        other = self.experimental_row("0.7", game_id="0022600999",
+                                      home_win_probability=Decimal("0.5"), away_win_probability=Decimal("0.5"))
+        outcomes = {**outcome(row, "CLE"), **outcome(other, "CLE")}
+        result = evaluation.compare_models([row, other], outcomes)
+        self.assertIn("Elo 1/1 (ties 1), experimental 1/1 (ties 1)",
+                      " ".join(result.lines()))
+        self.assertEqual(result.elo_brier, (Decimal("0.16") + Decimal("0.25")) / 2)
+        self.assertEqual(result.experimental_brier, (Decimal("0.25") + Decimal("0.09")) / 2)
+        single = evaluation.compare_models([row], outcomes)
+        self.assertIn("experimental n/a (ties 1)", " ".join(single.lines()))
+
     def test_replay_snapshot_logs_the_experimental_forecast(self):
         from marketmind_dashboard import evaluation
         from tests.test_nba_003_cli import run
@@ -375,9 +445,12 @@ class PairedExportTest(unittest.TestCase):
             path, freeze_id = synthetic_frozen(Path(directory))
             log = Path(directory) / "observations.csv"
             with (patch.object(experimental, "REVIEWED_FREEZE_ID", freeze_id),
-                  patch.dict(os.environ, {experimental.ARTIFACT_ENV: str(path)})):
+                  patch.dict(os.environ, {experimental.ARTIFACT_ENV: str(path)}),
+                  patch.object(replay, "load_saved_schedule", wraps=nba.load_saved_schedule) as read_history):
                 code, out, _ = run("snapshot", "--replay", "--log", str(log))
-            (row,) = evaluation.read_observations(log)
+                (row,) = evaluation.read_observations(log)
+                self.assertTrue(row.has_experimental)
+                read_history.assert_called_once_with(replay.DEFAULT_HISTORY)
         self.assertEqual(code, 0)
         self.assertIn("Experimental:", out)
         self.assertEqual(row.experimental_model_version, "nba-logistic-full-v1")
@@ -387,3 +460,32 @@ class PairedExportTest(unittest.TestCase):
             os.environ.pop(experimental.ARTIFACT_ENV, None)
             code, out, _ = run("snapshot", "--replay", "--log", str(Path(directory) / "o.csv"))
         self.assertIn("Experimental forecast not logged", out)
+
+    def test_replay_snapshot_keeps_prices_on_missing_or_malformed_history(self):
+        from marketmind_dashboard import evaluation
+        from tests.test_nba_003_cli import run
+
+        with TemporaryDirectory() as directory:
+            folder = Path(directory)
+            path, freeze_id = synthetic_frozen(folder)
+            malformed = folder / "malformed.json"
+            malformed.write_text("{", encoding="utf-8")
+            for history in (folder / "missing.json", malformed):
+                with (self.subTest(history=history.name),
+                      patch.object(experimental, "REVIEWED_FREEZE_ID", freeze_id),
+                      patch.dict(os.environ, {experimental.ARTIFACT_ENV: str(path)}),
+                      patch.object(replay, "DEFAULT_HISTORY", history)):
+                    log_path = folder / f"{history.stem}.csv"
+                    code, out, err = run("snapshot", "--replay", "--log", str(log_path))
+                    self.assertEqual(code, 0, err)
+                    self.assertIn("Could not read schedule file", out)
+                    self.assertIn("NBA final-score history is unavailable", out)
+                    row, = evaluation.read_observations(log_path)
+                    self.assertFalse(row.has_forecast)
+                    self.assertFalse(row.has_experimental)
+                    self.assertTrue(row.is_pregame_market)
+                    self.assertEqual((row.away_ask_cents, row.home_ask_cents), (Decimal("47"), Decimal("55")))
+
+
+if __name__ == "__main__":
+    unittest.main()
