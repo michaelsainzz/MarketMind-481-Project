@@ -25,7 +25,8 @@ from streamlit.testing.v1 import AppTest
 
 from marketmind_dashboard import experimental, kalshi, live, market_comparison as mc, nba, replay
 from marketmind_dashboard.models import DataError, Forecast, Game, Quote, Source, Team
-from tests.test_mm_908_experimental import InputTest, synthetic_frozen
+from tests import test_mm_908_experimental as mm908_tests
+from tests.test_mm_908_experimental import synthetic_frozen
 from tests.test_nba_006_elo import CUTOFF
 from tests.test_nba_003_dashboard import TIPOFF
 from tests.test_nba_003_live import KALSHI_SEEN, NBA_SEEN, fetch_with, kalshi_payload, scoreboard_payload
@@ -364,7 +365,7 @@ class DashboardComparisonTest(unittest.TestCase):
         self.assertTrue(any("Withdrawn" in i.value for i in app.info))
 
     def test_market_changes_leave_both_forecasts_unchanged(self):
-        history = nba.Schedule("2026-27", tuple(InputTest().history()), Source(nba.SCHEDULE_URL, CUTOFF))
+        history = nba.Schedule("2026-27", tuple(mm908_tests.InputTest().history()), Source(nba.SCHEDULE_URL, CUTOFF))
         with TemporaryDirectory() as directory:
             path, freeze_id = synthetic_frozen(Path(directory))
             frozen = experimental.load_frozen(path, expected_freeze_id=freeze_id)
@@ -432,15 +433,35 @@ class ReplayDecisionTimeTest(unittest.TestCase):
         self.assertTrue(any("at or after tipoff" in w.value for w in app.warning))
         self.assertEqual(list(table["YES ask"]), ["47¢", "55¢"])
 
-    def test_malformed_or_naive_decision_time_suppresses_with_a_reason(self):
-        for value, reason in (("not a time", "not a valid timestamp"), ("2026-12-01T22:56:00", "no timezone")):
+    def test_malformed_naive_or_out_of_range_decision_time_suppresses_with_a_reason(self):
+        for value, reason in (("not a time", "not a valid timestamp"), ("2026-12-01T22:56:00", "no timezone"),
+                              ("0001-01-01T00:00:00+00:00", "outside the supported range"),
+                              ("9999-12-31T23:59:59-12:00", "outside the supported range")):
             st.cache_resource.clear()
             app, table = self.open_with(value)
             self.assertEqual(list(table["Elo gross edge"]), ["—", "—"])
             self.assertTrue(any(reason in w.value for w in app.warning))
 
-    def test_snapshot_without_a_decision_time_returns_none(self):
-        self.assertIsNone(replay.saved_decision_time(replay.DEFAULT_SNAPSHOT))
+    def test_absent_or_null_decision_time_uses_saved_observations(self):
+        _, _, decision = replay.load_replay_bundle(replay.DEFAULT_SNAPSHOT)
+        self.assertEqual(decision, (None, None))
+        app, table = self.open_with(None)  # explicit null means no stored time
+        self.assertIn("Historical comparison time · Dec 01, 2026 at 05:54 PM EST",
+                      " ".join(c.value for c in app.caption))
+        self.assertNotEqual(list(table["Elo gross edge"]), ["—", "—"])
+
+    def test_snapshot_is_read_once_per_replay_render(self):
+        real = Path.read_text
+        reads = []
+
+        def counting(path, *args, **kwargs):
+            if path == replay.DEFAULT_SNAPSHOT:
+                reads.append(path)
+            return real(path, *args, **kwargs)
+
+        with patch.object(Path, "read_text", counting):
+            replay.load_replay_bundle(replay.DEFAULT_SNAPSHOT, history_path=replay.DEFAULT_HISTORY)
+        self.assertEqual(len(reads), 1)
 
 
 @unittest.skipUnless(os.environ.get(experimental.ARTIFACT_ENV), "private MM-902 freeze not configured")

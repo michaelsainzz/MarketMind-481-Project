@@ -310,17 +310,13 @@ def render_comparison(
 
 def show_replay() -> None:
     try:
-        matchup, schedule = replay.load_replay_with_history(
+        matchup, schedule, decision = replay.load_replay_bundle(
             replay.DEFAULT_SNAPSHOT, history_path=replay.DEFAULT_HISTORY)
     except replay.ReplayError as error:
         st.error(str(error))
         return
     st.badge(f"Replay · {matchup.game.schedule_date:%b %d, %Y}", color="blue")
     st.selectbox("Matchup", [matchup.game.label])
-    try:
-        decision = replay.saved_decision_time(replay.DEFAULT_SNAPSHOT), None
-    except replay.ReplayError as error:
-        decision = None, str(error)
     render_matchup(matchup, is_replay=True, pilot=replay_experimental(matchup, schedule), decision=decision)
 
 
