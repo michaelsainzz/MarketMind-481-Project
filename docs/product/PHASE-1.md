@@ -99,7 +99,7 @@ Runtime tool-calling research remains Phase 4.
 | --- | --- | --- |
 | MM-901 — Data and feature audit | [Source and coverage audit](MM-901-SOURCES.md), [versioned feature contract](MM-901-CONTRACT.md) and historical cutoff sample. Technical enabler. | Michael (confirmed owner) / Complete. [Frozen historical handoff](../tasks/MM-902-HANDOFF.md) |
 | MM-902 — First learned model | Reproduce a chronological experiment with the three references above and a small feature ablation. Phase 2 expands datasets and candidates after the pilot. | Michael / Complete in PR #19. [Holdout results](../tasks/MM-902.md): experimental |
-| MM-902-B — Calibration follow-up | Development-only diagnosis of MM-902's calibration result, tested improvement strategies and a predeclared 2026–27 confirmatory protocol. | Michael / [Investigation complete](../tasks/MM-902-B.md); no model change justified |
+| MM-902-B — Calibration follow-up | Development-only candidate comparisons and descriptive 2025–26 reanalysis. The first independent v2 global calibration screen uses the full 2026–27 season with the original skill gates and shared cohort criteria. | Michael / [Investigation complete](../tasks/MM-902-B.md). Keep the frozen model experimental. |
 | MM-908 — Forecast presentation | Record the paired export and dashboard contract, then show an eligible experimental model beside Elo in a separately reviewed pilot. | Jeremy / Design may proceed; model integration depends on MM-902 |
 
 The team confirms assignments. The PM coordinates separate review. This

@@ -191,6 +191,18 @@ class GateTest(unittest.TestCase):
         self.assertEqual(calibration.calibration_gates(0.0, 1.34),
                          {"intercept": True, "slope": False, "passed": False})
 
+    def test_global_screen_can_pass_with_local_miscalibration(self):
+        # The residuals (+0.05, -0.10, +0.10, -0.05) sum to zero and are
+        # orthogonal to the logits (-2, -1, 1, 2) * log(2).
+        probabilities = [0.2] * 300 + [1 / 3] * 300 + [2 / 3] * 300 + [0.8] * 300
+        labels = [label for wins in (75, 70, 230, 225) for label in [1] * wins + [0] * (300 - wins)]
+        intercept, slope = calibration.recalibration(probabilities, labels)
+
+        self.assertAlmostEqual(intercept, 0.0)
+        self.assertAlmostEqual(slope, 1.0)
+        self.assertTrue(calibration.calibration_gates(intercept, slope)["passed"])
+        self.assertAlmostEqual(calibration.ece(probabilities, labels), 0.075)
+
     def test_operating_characteristics_separate_calibrated_from_miscalibrated(self):
         rng = Random(31)
         probabilities = [_sigmoid(rng.uniform(-1.5, 1.5)) for _ in range(2000)]

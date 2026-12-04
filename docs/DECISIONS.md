@@ -192,27 +192,22 @@ complete-season and cutoff acceptance criteria in [MM-901](tasks/MM-901.md).
 
 ## December 3, 2026 — MM-902-B: keep the model, revise calibration measurement
 
-Michael proposed MM-902-B to investigate MM-902's missed calibration gate.
-Development-only evidence from MM-902's two folds found no detectable
-calibration defect. The full model's ECE equals its perfect-calibration
-reference, its intercept CI contains 0 and its slope CI contains 1.
-Recalibration, stronger regularization, a missing-data indicator, a
-nonlinear Elo term and the predeclared season-phase correction each failed
-to reach a meaningful gain. **No new model version is introduced.**
-MM-902's artifacts, acceptance criteria and "keep experimental" result
-stand. A post-hoc look at the 2025–26 holdout shows the ECE gap is not
-clearly noise and points to local, nonlinear misfit rather than over- or
-underconfidence.
+Retain the frozen full model as experimental. Neither the prespecified
+season-phase test nor the exploratory development comparisons justify a
+new model version. The 2025–26 holdout missed the published calibration
+gate. The reanalysis reproduces that result and describes its uncertainty.
+It does not establish which effects explain the binned ECE gap.
 
-Binned ECE is biased and noisy at one season's size, so it is no longer a
-gate. Future calibration gates use `mm-902-b-calibration-v2`: calibration
-intercept in [−0.20, 0.20] and slope in [0.75, 1.33], tested on point
-estimates. Simulated from development data, these gates fail a perfectly
-calibrated season 0.8% of the time and catch only gross miscalibration.
-Version 2 replaced a v1 that failed calibrated models about half the time.
-It was written after the post-hoc v1 result was known, and the task record
-says so. The protocol applies only to cohorts not yet evaluated. The first
-is the full 2026–27 regular season, evaluated once after it ends and with
-no refit. Season drift in Elo's predictive strength and early-season
-underconfidence after Elo's season reset are the leading Phase 2 modeling
-questions. See [MM-902-B](tasks/MM-902-B.md).
+The `mm-902-b-calibration-v2` protocol retains the MM-902 skill gates and
+shared eligible cohort. It screens global logit-linear calibration using
+point-estimate bands for the intercept [−0.20, 0.20] and slope [0.75, 1.33].
+A pass cannot certify local calibration or justify promotion. ECE and its
+intervals are descriptive in v2. The 0.8% false-fail simulation result
+assumes fixed predictions from one development fold and independent
+Bernoulli outcomes under a calibrated logit-linear map.
+
+V2 was written after the post-hoc v1 result was known. The full 2026–27
+regular season is the first independent test of v2, evaluated once
+after it ends using the frozen model. Phase 2 can investigate season drift,
+early-season Elo carry-over and local calibration on larger independent
+samples. See [MM-902-B](tasks/MM-902-B.md).

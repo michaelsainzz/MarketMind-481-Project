@@ -30,14 +30,18 @@ from .statistical_data import Example, load_season
 from .statistical_model import _sigmoid, fit
 
 
-# v1 (commit 602f12d) required whole intervals inside the bands; review showed that
-# fails a perfectly calibrated single season about half the time. v2 tests the
-# point estimate and publishes simulated operating characteristics. See the task record.
+# v1 (commit 602f12d) required whole intervals inside the bands. After seeing its
+# post-hoc C2 result, v2 switched to point estimates for the global calibration screen.
 PROTOCOL_VERSION = "mm-902-b-calibration-v2"
 MM902_FREEZE_ID = "58b2c748765ce3b8c3a9698c566b2f69fc5de38a11af16b4e1217eafb2d8f9a7"
 MM902_FORECASTS_SHA256 = "68386abba0c3858be122d2adf8fce408b01033393d9a278507db20ae3ed4ed70"
 MM902_REPORT_SHA256 = "c14a9cb3a531ee9d72623366ea20c2a98a6c6f3b7e95665f4ee98d0299918adc"
 CALIBRATION_GATES = {"intercept": (-0.20, 0.20), "slope": (0.75, 1.33)}
+CALIBRATION_SCREEN_SCOPE = {
+    "estimands": "global intercept and slope of a logit-linear calibration fit",
+    "detects_local_miscalibration": False,
+    "supports_model_promotion": False,
+}
 GATE_SCENARIOS = (
     (0.0, 1.0), (0.0, 1.1), (0.0, 1.2), (0.0, 1.5), (0.0, 0.8), (0.0, 0.67),
     (0.2, 1.0), (0.3, 1.0), (-0.3, 1.0),
@@ -134,13 +138,16 @@ def recalibration(probabilities: Sequence[float], labels: Sequence[int]) -> tupl
 
 def perfect_calibration_ece(probabilities: Sequence[float], *, draws: int = PERFECT_DRAWS,
                             seed: int = SEED) -> dict:
-    """ECE that a perfectly calibrated forecaster would still show on these predictions.
-
-    Labels are simulated as Bernoulli(p), so any ECE left over is pure sampling noise.
-    """
+    """Simulated ECE conditional on fixed predictions and independent Bernoulli outcomes."""
     rng = Random(seed)
     values = sorted(ece(probabilities, [int(rng.random() < p) for p in probabilities]) for _ in range(draws))
-    return {"draws": draws, "mean": fsum(values) / draws, "p95": mm902._quantile(values, 0.95)}
+    return {
+        "draws": draws,
+        "seed": seed,
+        "assumptions": "fixed predictions and independent Bernoulli(p) outcomes",
+        "mean": fsum(values) / draws,
+        "p95": mm902._quantile(values, 0.95),
+    }
 
 
 def _weeks(rows: Sequence[Scored]) -> list[list[Scored]]:
@@ -210,8 +217,7 @@ def summarize(rows: Sequence[Scored], models: Sequence[str] = ANALYZED,
             "log_loss": log_loss(probabilities, labels),
             "ece": error,
             "perfect_calibration_ece": reference,
-            # Binned ECE is biased upward at this sample size; subtracting the
-            # perfect-calibration mean is a rough debiasing, not an exact one.
+            # The excess is descriptive and conditional on the simulation reference.
             "excess_ece": error - reference["mean"],
             "mean_probability": fsum(probabilities) / len(probabilities),
             "observed_home_rate": sum(labels) / len(labels),
@@ -239,7 +245,7 @@ def summarize(rows: Sequence[Scored], models: Sequence[str] = ANALYZED,
 
 
 def calibration_gates(intercept: float, slope: float) -> dict:
-    """Protocol v2 calibration gates: the point estimates must fall inside fixed bands."""
+    """Screen for departures in global logit-linear intercept and slope."""
     low, high = CALIBRATION_GATES["intercept"]
     floor, ceiling = CALIBRATION_GATES["slope"]
     result = {"intercept": low <= intercept <= high, "slope": floor <= slope <= ceiling}
@@ -249,10 +255,10 @@ def calibration_gates(intercept: float, slope: float) -> dict:
 def gate_operating_characteristics(probabilities: Sequence[float], *,
                                    scenarios: Sequence[tuple[float, float]] = GATE_SCENARIOS,
                                    simulations: int = GATE_SIMULATIONS, seed: int = SEED) -> list[dict]:
-    """How often the v2 gates pass when the forecasts' true calibration map is known.
+    """Estimate v2 pass rates conditional on fixed predictions and independent labels.
 
-    Labels are simulated from logit P(y=1) = a + b * logit(p), so (0, 1) is a
-    perfectly calibrated forecaster and the pass rate there is 1 - false-fail rate.
+    Labels are independent Bernoulli draws from logit P(y=1) = a + b * logit(p).
+    The scenarios characterize departures within this logit-linear family.
     """
     logits = [_logit(p) for p in probabilities]
     rng = Random(seed)
@@ -480,8 +486,11 @@ def development(bundle: Path, frozen_path: Path, *, draws: int = DRAWS, perfect_
             "baseline": FULL, "results": _phase_candidates(seasons, opens, ablations[FULL]),
         },
         "calibration_gates": CALIBRATION_GATES,
+        "calibration_screen_scope": CALIBRATION_SCREEN_SCOPE,
         "gate_operating_characteristics": {
-            "basis": f"{FULL} out-of-sample predictions for {mm902.DEVELOPMENT[-1]}",
+            "basis": f"fixed {FULL} out-of-sample predictions for {mm902.DEVELOPMENT[-1]}",
+            "outcome_model": "independent Bernoulli draws with logit P(Y=1) = intercept + slope * logit(p)",
+            "seed": SEED,
             "results": gate_operating_characteristics(single_season, simulations=gate_simulations),
         },
     }
@@ -538,6 +547,7 @@ def reanalyze(bundle: Path, frozen_path: Path, report_path: Path, forecasts_path
         "published_promotion_criteria_unchanged": published["promotion_criteria_met"],
         "published_pilot_gate_passed": published["pilot_gate_passed"],
         "summary": summary,
+        "calibration_screen_scope": CALIBRATION_SCREEN_SCOPE,
         # Descriptive only: protocol v2 was revised after this cohort's v1 result was known.
         "v2_gates_applied_post_hoc": {
             model: calibration_gates(summary["models"][model]["calibration_intercept"],
