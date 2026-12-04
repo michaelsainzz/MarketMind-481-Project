@@ -200,6 +200,8 @@ class Quote:
     ``team_code`` is the candidate code encoded in the market ticker. The
     matcher must still confirm it against ``yes_team_name`` and ``rule``.
     ``ask_cents`` is ``None`` when no executable YES ask was observed.
+    ``ask_size`` is the contracts offered at that ask when the public response
+    reported it, else ``None`` (liquidity unverified). Older records omit it.
     """
 
     ticker: str
@@ -210,6 +212,7 @@ class Quote:
     status: str = ""
     close_time: datetime | None = None
     rule: WinnerRule | None = None
+    ask_size: Decimal | None = None
 
     def __post_init__(self) -> None:
         _text(self.ticker, "market ticker")
@@ -220,6 +223,14 @@ class Quote:
             _aware(self.close_time, "close_time")
         if self.ask_cents is not None:
             object.__setattr__(self, "ask_cents", _cents(self.ask_cents, "ask_cents"))
+        if self.ask_size is not None:
+            try:
+                size = self.ask_size if isinstance(self.ask_size, Decimal) else Decimal(str(self.ask_size))
+            except (InvalidOperation, TypeError, ValueError) as exc:
+                raise DataError("ask_size must be a number") from exc
+            if not size.is_finite() or size <= 0:
+                raise DataError("ask_size must be a finite positive contract count")
+            object.__setattr__(self, "ask_size", size)
 
 
 @dataclass(frozen=True)

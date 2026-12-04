@@ -144,6 +144,18 @@ def _ask_cents(market: Mapping[str, Any], status: str) -> Decimal | None:
     return _cents(cents, "yes_ask")
 
 
+def _ask_size(market: Mapping[str, Any]) -> Decimal | None:
+    """The reported YES ask size, or ``None`` when absent or unusable (liquidity unverified)."""
+    raw_size = market.get("yes_ask_size_fp")
+    if raw_size is None or (isinstance(raw_size, str) and not raw_size.strip()):
+        return None
+    try:
+        size = Decimal(str(raw_size).strip())
+    except InvalidOperation:
+        return None
+    return size if size.is_finite() and size > 0 else None
+
+
 def _team_code_from_ticker(ticker: str) -> str:
     if "-" in ticker:
         suffix = ticker.rsplit("-", 1)[-1].strip()
@@ -202,6 +214,7 @@ def parse_event(
             status=status,
             close_time=close_time,
             rule=rule,
+            ask_size=_ask_size(market) if ask_cents is not None else None,
         )
 
     return MarketEvent(
