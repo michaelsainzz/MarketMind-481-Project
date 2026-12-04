@@ -4,8 +4,10 @@
 the [Phase 0 scope](../PROJECT.md#december-8-course-release-phase-0). Phase 1
 starts with NBA regular-season pregame winners and asks whether a supervised
 model can produce better win probabilities than the existing Elo baseline.
-This plan records the work and acceptance criteria. Implementation and
-performance remain pending.
+This plan records the work and acceptance criteria. The first model is
+[merged](../tasks/MM-902.md) and remains experimental after missing the
+calibration safeguard. See the [verified delivery status](../STATUS.md#december-4-independent-verification)
+for the open calibration and dashboard reviews.
 
 ## What we have
 
@@ -104,3 +106,24 @@ Runtime tool-calling research remains Phase 4.
 The team confirms assignments. The PM coordinates separate review. This
 planning slice used the merged Phase 0 code and saved public evidence.
 No new data source or model dependency was installed for the plan.
+
+## MM-908-A — Model-to-market comparison
+
+Follow the [MM-908-A task record](../tasks/MM-908-A.md) after MM-908 is
+independently verified and merged. Compare each team's eligible Elo and
+experimental probabilities with its own matched Kalshi YES ask. Show signed
+gross gaps, freshness, liquidity and missing coverage. Keep fees and fill
+assumptions visible. Prices stay downstream from the forecasts. This Phase 1
+child is outside the December 8 Phase 0 release gate.
+
+## Phase 1 closeout evidence
+
+Resolve the calibration review and dashboard findings, reconcile the two PRs
+on main, and repeat the full suite and private-artifact replay on the integrated
+revision. Verify one eligible live pregame path with the real artifact,
+including observed cutoffs and tipoff withdrawal. Freeze the collection protocol
+and log aligned forecast/quote observations before tipoff. Resolve them against
+NBA finals and report paired counts, coverage, scores and uncertainty separately
+from replay. Complete the MM-908-A comparison under its own review. A full
+2026–27 reconstructed confirmation and prospective model promotion require
+additional evidence beyond the December 8 demonstration.

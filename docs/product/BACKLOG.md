@@ -62,6 +62,12 @@ criteria and recorded evidence before merge. Confirm suggested ownership,
 data access, provider limits, and financial simulation assumptions as the
 dependent stories approach readiness.
 
+## Planned Phase 1 child
+
+| ID / Phase | User outcome | Basis and dependencies | Suggested lead / priority / state |
+| --- | --- | --- | --- |
+| [MM-908-A](../tasks/MM-908-A.md) / 1 | As a dashboard user, I can compare each model's probability with the matched Kalshi YES ask and see when neither eligible contract shows positive estimated gross edge. | December 4 assignment. MM-908 reviewed merge, NBA/Kalshi pregame matcher and the private MM-902 freeze for verification. | Claude after Michael assigns / P1 / Planned, waiting on MM-908 |
+
 ## Historical November backlog
 
 The original proposal's stories and their November planning states follow.

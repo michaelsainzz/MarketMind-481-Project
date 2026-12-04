@@ -1,4 +1,4 @@
-# Current handoff — December 3, 2026
+# Current handoff — December 4, 2026
 
 **December 8 course release: Phase 0 engineering and release rehearsal complete.**
 See [course scope](PROJECT.md) and the [NBA-005 verification and December 1
@@ -11,6 +11,27 @@ evidence gaps for measuring predictive performance.
 
 The [Phase 1 plan](product/PHASE-1.md) defines the scope and acceptance
 criteria. The December 8 course release remains Phase 0.
+
+### December 4 independent verification
+
+This checkpoint supersedes the earlier delivery notes in the queue below
+while the two review branches are open.
+
+| Task | Verified state |
+| --- | --- |
+| MM-901 / MM-902 / MM-902-A | Historical data, evaluation and the frozen model are merged. MM-901 landed in #15, evaluation in #17 and the integrated model in #19 (`48d0e4b`). The published holdout still misses the calibration safeguard. |
+| MM-902-B | [PR #20](https://github.com/michaelsainzz/MarketMind-481-Project/pull/20) needs rework at `6ec82fb`. Development and post-hoc outputs reproduced. Keep the freeze experimental. Document v2 as a global calibration screen and preserve the original result and shared-cohort rules. |
+| MM-908 | [PR #21](https://github.com/michaelsainzz/MarketMind-481-Project/pull/21) needs rework at `dab0861`. The reviewed artifact rendered the Dec 1 replay correctly. Replay history failure and paired cutoff/freeze validation need fixes. The Dec 4 morning public check found three completed games and zero eligible prospective rows. |
+| [MM-908-A](tasks/MM-908-A.md) | Planned P1 child. Add per-team, gross-only model-to-ask comparisons after MM-908 is merged and Michael assigns Claude. |
+
+PRs #20 and #21 overlap in STATUS, DECISIONS and the Phase 1 plan. After the
+first PR merges, reconcile the other branch with main and run the combined
+suite. After both land, fold these checkpoint states into the primary queue.
+Phase 1 remains open. The December 8 course scope remains Phase 0. A statistical
+replay is available on the review branch as an experimental demonstration; live
+pregame forecasts and settled prospective scores remain unverified.
+
+### Earlier delivery notes
 
 | Task | Outcome | Dependencies | State |
 | --- | --- | --- | --- |
