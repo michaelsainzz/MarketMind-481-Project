@@ -67,6 +67,14 @@ def _probability(value: object, field_name: str) -> Decimal:
     return number
 
 
+def _probability_pair(home: object, away: object) -> tuple[Decimal, Decimal]:
+    home_probability = _probability(home, "home_win_probability")
+    away_probability = _probability(away, "away_win_probability")
+    if abs(home_probability + away_probability - Decimal(1)) > Decimal("0.000001"):
+        raise DataError("forecast probabilities must sum to one")
+    return home_probability, away_probability
+
+
 def _cents(value: object, field_name: str) -> Decimal | None:
     if value is None:
         return None
@@ -257,12 +265,9 @@ class Forecast:
         _text(self.game_id, "forecast game_id")
         _aware(self.cutoff, "forecast cutoff")
         _text(self.model_version, "model_version")
-        home = _probability(self.home_win_probability, "home_win_probability")
-        away = _probability(self.away_win_probability, "away_win_probability")
+        home, away = _probability_pair(self.home_win_probability, self.away_win_probability)
         object.__setattr__(self, "home_win_probability", home)
         object.__setattr__(self, "away_win_probability", away)
-        if abs(home + away - Decimal(1)) > Decimal("0.000001"):
-            raise DataError("forecast probabilities must sum to one")
 
     def is_pregame(self, game: Game) -> bool:
         return self.game_id == game.game_id and self.cutoff < game.tipoff
