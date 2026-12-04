@@ -15,7 +15,7 @@ criteria. The December 8 course release remains Phase 0.
 | Task | Outcome | Dependencies | State |
 | --- | --- | --- | --- |
 | [MM-901](tasks/MM-901.md) | Audit NBA sources and deliver the versioned pregame data interface | NBA-002 data contract; NBA-006 baseline | Complete. Michael accountable. Four verified seasons, 4,920 games and a reproducible private bundle |
-| MM-902 | Train and evaluate the first statistical win forecast on the same games and cutoffs as Elo | MM-901 data and feature contract; NBA-006 baseline | [In progress](tasks/MM-902.md). [Data handoff](tasks/MM-902-HANDOFF.md) frozen and 2025–26 reserved for holdout |
+| MM-902 | Train and evaluate the first statistical win forecast on the same games and cutoffs as Elo | MM-901 data and feature contract; NBA-006 baseline | [Holdout evaluated](tasks/MM-902.md). Brier improved against both Elo references. Calibration gate missed. Final review and merge pending |
 | MM-908 | Keep **Elo Win Forecast** visible. Add a separate experimental forecast and paired export with model provenance | NBA-004 dashboard; NBA-006 baseline; MM-902 reviewed model for integration | Design can begin. Integration depends on model review |
 
 <a name="phase-0-build-queue"></a>
