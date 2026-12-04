@@ -13,8 +13,8 @@ from streamlit.testing.v1 import AppTest
 from marketmind_dashboard import live, presentation, replay
 from marketmind_dashboard.models import Forecast
 
-from test_dashboard import APP
-from test_nba_003_dashboard import PREGAME, TIPOFF, forecast_slate
+from tests.test_dashboard import APP
+from tests.test_nba_003_dashboard import PREGAME, TIPOFF, forecast_slate, underway_slate
 
 
 def header_html(app: AppTest) -> str:
@@ -90,6 +90,20 @@ class DashboardHeaderGateTest(unittest.TestCase):
                     html = header_html(app)
                     self.assertEqual(percents(html), [])
                     self.assertIn("withheld because the game has started", html)
+
+    def test_live_header_withdraws_numbers_when_nba_reports_start_before_tipoff(self):
+        # NBA status says the game is underway while the clock is still before scheduled tipoff.
+        slate = underway_slate(seen=PREGAME - timedelta(seconds=5))
+        self.assertFalse(slate.matchups[0].game.is_scheduled)
+        with (patch.object(live, "load_live_slate", lambda **_: slate),
+              patch.object(live, "utc_now", lambda: PREGAME)):
+            app = AppTest.from_file(str(APP), default_timeout=10).run()
+            app.radio[0].set_value("Live today").run()
+        self.assertFalse(app.exception)
+        html = header_html(app)
+        self.assertEqual(percents(html), [])
+        self.assertNotIn("mm-mark", html)
+        self.assertIn("withheld because the game has started", html)
 
 
 if __name__ == "__main__":
