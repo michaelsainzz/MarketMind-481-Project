@@ -118,6 +118,14 @@ fee and fill assumptions. Prices stay downstream from the forecasts.
 verified the private-artifact replay and two eligible public pregame matchups.
 The December 8 Phase 0 release gate remains unchanged.
 
+## MM-908-B — Paper budget and payout preview
+
+[MM-908-B](../tasks/MM-908-B.md) is ready for assignment. Add a read-only
+preview for one hypothetical position, with the cost, win payout, win profit
+and loss at the team’s observed YES ask. A user can compare both teams or
+choose neither. Paper positions, settlement and bankroll tracking remain
+future work.
+
 ## Phase 1 closeout evidence
 
 The integrated regression suite and private-artifact replay passed. The
