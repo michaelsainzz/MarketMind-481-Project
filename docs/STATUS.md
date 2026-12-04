@@ -23,12 +23,16 @@ criteria. The December 8 course release remains Phase 0.
 | [MM-909](tasks/MM-909.md) | Dashboard visual redesign: theme, wide layout, two-team probability header | NBA-004, MM-908, MM-908-A | Complete in [PR #26](https://github.com/michaelsainzz/MarketMind-481-Project/pull/26) (`da52ae7`). Antigravity accepted with no blocking findings; low findings addressed in a follow-up. Presentation only. |
 
 The Phase 1 experimental dashboard shows per-team gross comparisons with
-matched Kalshi YES asks. The reviewed private MM-902 model reproduced the
+matched Kalshi YES asks. The reviewed MM-902 model, now bundled with the repository, reproduced the
 demo replay. A December 4 check captured matched quotes and both forecasts
 before tipoff for Philadelphia–Atlanta and San Antonio–Dallas. A paper budget
 preview shows each eligible team's cost, win payout and loss before fees.
 Outcome resolution and broader prospective evaluation remain pending. The December 8
 course scope remains Phase 0.
+
+A fresh clone now runs the full demo, including the experimental panel and
+Live today, after `pip install -r requirements-dashboard.txt`. See the
+December 4 decision on shipping the reviewed coefficients.
 
 <a name="phase-0-build-queue"></a>
 

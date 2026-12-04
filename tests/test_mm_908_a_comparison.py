@@ -291,6 +291,9 @@ class DashboardComparisonTest(unittest.TestCase):
         environ.start()
         self.addCleanup(environ.stop)
         os.environ.pop(experimental.ARTIFACT_ENV, None)
+        no_bundle = patch.object(experimental, "BUNDLED_ARTIFACT", experimental.BUNDLED_ARTIFACT.with_name("absent-frozen.json"))
+        no_bundle.start()
+        self.addCleanup(no_bundle.stop)
 
     def comparison(self, app):
         return [t.value for t in app.table if "Elo gross edge" in t.value.columns][0]
@@ -415,6 +418,7 @@ class ReplayDecisionTimeTest(unittest.TestCase):
         path = self.directory / "snapshot.json"
         path.write_text(json.dumps(snapshot), encoding="utf-8")
         with (patch.object(replay, "DEFAULT_SNAPSHOT", path),
+              patch.object(experimental, "BUNDLED_ARTIFACT", experimental.BUNDLED_ARTIFACT.with_name("absent-frozen.json")),
               patch.dict(os.environ, {}, clear=False)):
             os.environ.pop(experimental.ARTIFACT_ENV, None)
             app = AppTest.from_file(str(APP), default_timeout=20).run()
@@ -465,12 +469,11 @@ class ReplayDecisionTimeTest(unittest.TestCase):
         self.assertEqual(len(reads), 1)
 
 
-@unittest.skipUnless(os.environ.get(experimental.ARTIFACT_ENV), "private MM-902 freeze not configured")
 class ReviewedFreezeReplayTest(unittest.TestCase):
-    """Acceptance 6 on the private reviewed freeze; skipped where it is not available."""
+    """Acceptance 6 on the reviewed freeze bundled with the repository."""
 
     def test_dec1_values_match_the_task_record(self):
-        frozen, issue = experimental.configured_model()
+        frozen, issue = experimental.configured_model({})
         self.assertIsNone(issue)
         matchup, schedule = replay.load_replay_with_history(replay.DEFAULT_SNAPSHOT,
                                                            history_path=replay.DEFAULT_HISTORY)

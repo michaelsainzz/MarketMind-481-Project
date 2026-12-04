@@ -240,6 +240,9 @@ class DashboardPreviewTest(unittest.TestCase):
         environ.start()
         self.addCleanup(environ.stop)
         os.environ.pop(experimental.ARTIFACT_ENV, None)
+        no_bundle = patch.object(experimental, "BUNDLED_ARTIFACT", experimental.BUNDLED_ARTIFACT.with_name("absent-frozen.json"))
+        no_bundle.start()
+        self.addCleanup(no_bundle.stop)
 
     def cards(self, app):
         """The preview card text, one string per team card shown."""

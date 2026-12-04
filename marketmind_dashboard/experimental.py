@@ -1,10 +1,10 @@
 """Serve the frozen MM-902 statistical forecast beside Elo (MM-908 pilot).
 
 The **Statistical Win Forecast (Experimental)** is the MM-902 full logistic
-model (``nba-logistic-full-v1``). Its fitted artifact is private and stays out
-of Git, so the dashboard reads it from the local path in the
-``MARKETMIND_MM902_FROZEN`` environment variable and accepts only the reviewed
-freeze ID. Without it, the panel shows why and Elo keeps working.
+model (``nba-logistic-full-v1``). The reviewed freeze's fitted coefficients
+ship in :data:`BUNDLED_ARTIFACT`; ``MARKETMIND_MM902_FROZEN`` may point at
+another copy instead. Either way only the reviewed freeze ID is accepted.
+Without a valid artifact, the panel shows why and Elo keeps working.
 
 Serving contract, matching the MM-901 feature formulas the model was trained on:
 
@@ -46,6 +46,9 @@ from .statistical_model import LogisticModel
 MODEL_VERSION = FULL
 PANEL_TITLE = "Statistical Win Forecast (Experimental)"
 ARTIFACT_ENV = "MARKETMIND_MM902_FROZEN"
+# The reviewed freeze's fitted coefficients, committed so a fresh clone can show
+# the panel. Row-level forecasts and holdout results stay private.
+BUNDLED_ARTIFACT = Path(__file__).resolve().parent / "models" / "mm902-58b2c748765ce3b8-frozen.json"
 # Freeze recorded in docs/tasks/MM-902.md after independent pre-holdout review.
 REVIEWED_FREEZE_ID = "58b2c748765ce3b8c3a9698c566b2f69fc5de38a11af16b4e1217eafb2d8f9a7"
 INPUTS = FEATURES[FULL]
@@ -102,13 +105,25 @@ def load_frozen(path: Path, *, expected_freeze_id: str | None = None) -> FrozenM
     return FrozenModel(models[FULL], frozen["freeze_id"], PROTOCOL_VERSION, Path(path))
 
 
-def configured_model(environ: dict[str, str] | None = None) -> tuple[FrozenModel | None, str | None]:
-    """Load the artifact named by ``MARKETMIND_MM902_FROZEN``, or explain why not."""
+def artifact_location(environ: dict[str, str] | None = None) -> str:
+    """``MARKETMIND_MM902_FROZEN`` if set, else the bundled artifact if present, else ``""``.
+
+    :data:`BUNDLED_ARTIFACT` is read at call time.
+    """
     environ = os.environ if environ is None else environ
     location = environ.get(ARTIFACT_ENV, "").strip()
+    if location:
+        return location
+    return str(BUNDLED_ARTIFACT) if BUNDLED_ARTIFACT.is_file() else ""
+
+
+def configured_model(environ: dict[str, str] | None = None) -> tuple[FrozenModel | None, str | None]:
+    """Load the artifact from ``MARKETMIND_MM902_FROZEN`` or the bundled copy, or explain why not."""
+    location = artifact_location(environ)
     if not location:
-        return None, (f"The private MM-902 model artifact is not configured on this machine. "
-                      f"Set {ARTIFACT_ENV} to the reviewed frozen.json to enable this panel.")
+        return None, (f"The MM-902 model artifact is missing from this copy of the repository "
+                      f"({BUNDLED_ARTIFACT.name}). Restore it, or set {ARTIFACT_ENV} to the "
+                      "reviewed frozen.json, to enable this panel.")
     try:
         return load_frozen(Path(location)), None
     except DataError as exc:

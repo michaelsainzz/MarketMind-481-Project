@@ -21,7 +21,7 @@ class DashboardTest(unittest.TestCase):
         self.assertIn("Tipoff · Dec 01, 2026 at 07:00 PM EST", [c.value for c in app.caption])
         self.assertIn("Kalshi observation · Dec 01, 2026 at 05:54 PM EST", [c.value for c in app.caption])
         self.assertEqual(
-            {metric.label: metric.value for metric in app.metric if not metric.label.endswith(" · model")},
+            {metric.label: metric.value for metric in app.metric if not metric.label.endswith((" · model", " · experimental"))},
             {"Indiana Pacers": "47¢", "Cleveland Cavaliers": "55¢"},
         )
         model = [metric.value for metric in app.metric if metric.label.endswith(" · model")]
@@ -56,7 +56,7 @@ class DashboardTest(unittest.TestCase):
                     app = AppTest.from_file(str(APP)).run()
                 self.assertFalse(app.exception)
                 self.assertEqual(app.selectbox[0].value, "Indiana Pacers at Cleveland Cavaliers")
-                self.assertEqual([metric.value for metric in app.metric if not metric.label.endswith(" · model")], ["Unavailable", "55¢"])
+                self.assertEqual([metric.value for metric in app.metric if not metric.label.endswith((" · model", " · experimental"))], ["Unavailable", "55¢"])
                 self.assertFalse(any("KXNBAGAME-26DEC01INDCLE-IND" in item.value for item in app.markdown))
 
     def test_same_teams_on_another_market_date_are_not_displayed(self):
@@ -75,7 +75,7 @@ class DashboardTest(unittest.TestCase):
                 app = AppTest.from_file(str(APP)).run()
 
         self.assertFalse(app.exception)
-        self.assertEqual([metric.value for metric in app.metric if not metric.label.endswith(" · model")], ["Unavailable", "Unavailable"])
+        self.assertEqual([metric.value for metric in app.metric if not metric.label.endswith((" · model", " · experimental"))], ["Unavailable", "Unavailable"])
 
     def test_missing_and_invalid_snapshot_show_readable_errors(self):
         with TemporaryDirectory() as directory:

@@ -78,10 +78,23 @@ class FrozenArtifactTest(unittest.TestCase):
             with self.assertRaisesRegex(DataError, "could not be read"):
                 experimental.load_frozen(Path(directory) / "missing.json", expected_freeze_id=freeze_id)
 
-    def test_unconfigured_artifact_explains_how_to_enable_it(self):
+    def test_bundled_reviewed_artifact_loads_without_configuration(self):
         model, reason = experimental.configured_model({})
+        self.assertIsNone(reason)
+        self.assertEqual(model.freeze_id, experimental.REVIEWED_FREEZE_ID)
+        self.assertEqual(model.path, experimental.BUNDLED_ARTIFACT)
+
+    def test_bundled_artifact_holds_coefficients_only(self):
+        frozen = json.loads(experimental.BUNDLED_ARTIFACT.read_text(encoding="utf-8"))
+        self.assertEqual(set(frozen), {"development_eligible_games", "freeze_id", "models", "specification"})
+        self.assertLess(experimental.BUNDLED_ARTIFACT.stat().st_size, 16_000)
+
+    def test_environment_overrides_and_missing_artifact_explains_how_to_enable_it(self):
+        with patch.object(experimental, "BUNDLED_ARTIFACT", experimental.BUNDLED_ARTIFACT.with_name("absent-frozen.json")):
+            model, reason = experimental.configured_model({})
         self.assertIsNone(model)
         self.assertIn(experimental.ARTIFACT_ENV, reason)
+        self.assertIn("missing from this copy", reason)
         model, reason = experimental.configured_model({experimental.ARTIFACT_ENV: "nowhere/frozen.json"})
         self.assertIsNone(model)
         self.assertIn("Model unavailable", reason)
@@ -216,7 +229,8 @@ class DashboardPilotTest(unittest.TestCase):
         self.addCleanup(clock.stop)
 
     def open_replay(self, environ):
-        with patch.dict(os.environ, environ, clear=False):
+        with (patch.dict(os.environ, environ, clear=False),
+              patch.object(experimental, "BUNDLED_ARTIFACT", experimental.BUNDLED_ARTIFACT.with_name("absent-frozen.json"))):
             if not environ:
                 os.environ.pop(experimental.ARTIFACT_ENV, None)
             return AppTest.from_file(str(APP), default_timeout=20).run()
@@ -456,7 +470,8 @@ class PairedExportTest(unittest.TestCase):
         self.assertEqual(row.experimental_model_version, "nba-logistic-full-v1")
         self.assertEqual(row.experimental_cutoff, row.forecast_cutoff)
 
-        with TemporaryDirectory() as directory, patch.dict(os.environ, {}, clear=False):
+        with (TemporaryDirectory() as directory, patch.dict(os.environ, {}, clear=False),
+              patch.object(experimental, "BUNDLED_ARTIFACT", experimental.BUNDLED_ARTIFACT.with_name("absent-frozen.json"))):
             os.environ.pop(experimental.ARTIFACT_ENV, None)
             code, out, _ = run("snapshot", "--replay", "--log", str(Path(directory) / "o.csv"))
         self.assertIn("Experimental forecast not logged", out)
