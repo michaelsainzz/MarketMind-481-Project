@@ -231,3 +231,15 @@ and NBA ID namespaces. The serving history differs from the 24-hour
 reconstruction used in training, so live calibration is unmeasured. Logs gain
 separate `experimental_*` columns, and Elo-versus-experimental results are
 reported apart from market coverage. See [MM-908](tasks/MM-908.md).
+
+## December 4, 2026 — MM-909 dashboard theme and matchup header
+
+Michael asked for a significantly better-looking dashboard. The redesign is
+presentation only: data, gates, comparisons and exports are unchanged. A
+committed `.streamlit/config.toml` sets a light chalk and dark navy theme with
+Big Shoulders Display headings and Atkinson Hyperlegible Next body text. Each
+series keeps one color: Elo steel blue, experimental teal (dashed or hollow),
+Kalshi prices maple. A new matchup header plots only model probabilities on one
+away-to-home scale, so prices are never drawn as probabilities, and it receives
+no forecast once the pregame gate closes. Review and merge of this side project
+were delegated to Antigravity. See [MM-909](tasks/MM-909.md).
