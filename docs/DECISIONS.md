@@ -189,3 +189,23 @@ Continue using official NBA IDs in the Phase 0 workflow. Require a
 verified mapping before joining forecasts or outcomes across
 these namespaces. The training cohort remains subject to the verified
 complete-season and cutoff acceptance criteria in [MM-901](tasks/MM-901.md).
+
+## December 4, 2026 — MM-908 serves the MM-902 model as an experimental pilot
+
+Dustin asked to design and integrate MM-908 now; the team treats task
+ownership as shared. The dashboard shows `nba-logistic-full-v1` in its own
+**Statistical Win Forecast (Experimental)** panel below **Elo Win Forecast**,
+with the holdout caveat, because MM-902 missed its calibration gate. The
+fitted artifact stays private: the app reads `frozen.json` from
+`MARKETMIND_MM902_FROZEN`, re-checks MM-902's hash and protocol, and accepts
+only the reviewed freeze `58b2c748765ce3b8…`. Without it the panel gives a
+reason and Elo is unaffected.
+
+The experimental forecast exists only where Elo qualifies and uses Elo's
+cutoff, schedule snapshot and eligible finals, recomputing the MM-901
+team-level formulas from official NBA scores. This applies the model's
+coefficients without joining forecasts or outcomes across the BALLDONTLIE
+and NBA ID namespaces. The serving history differs from the 24-hour
+reconstruction used in training, so live calibration is unmeasured. Logs gain
+separate `experimental_*` columns, and Elo-versus-experimental results are
+reported apart from market coverage. See [MM-908](tasks/MM-908.md).

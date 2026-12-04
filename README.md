@@ -56,6 +56,25 @@ time. **Refresh live data** requests an immediate update.
 
 Run checks with `python -m unittest discover -s tests -v`.
 
+### Experimental forecast (MM-908)
+
+Below **Elo Win Forecast**, a separate **Statistical Win Forecast
+(Experimental)** panel shows the MM-902 logistic model (`nba-logistic-full-v1`)
+for the same game, cutoff and NBA history, with its inputs and their
+availability. It is experimental: it improved Brier score on the 2025–26
+holdout but missed the calibration gate. The fitted model is private, so the
+panel stays off until you point the app at the reviewed artifact:
+
+```sh
+export MARKETMIND_MM902_FROZEN=/path/to/output/MM-902/58b2c748765ce3b8/frozen.json
+# Windows PowerShell: $env:MARKETMIND_MM902_FROZEN = "C:\path\to\frozen.json"
+```
+
+Only freeze `58b2c748765ce3b8…` is accepted. Without it the panel explains
+why, and everything else works unchanged. `snapshot` then also logs the
+experimental forecast, and `evaluate` reports Elo versus experimental
+separately from market results. Details: [MM-908](docs/tasks/MM-908.md).
+
 ## Log and evaluate pregame observations (NBA-003)
 
 ```sh
