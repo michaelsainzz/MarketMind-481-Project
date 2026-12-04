@@ -189,3 +189,24 @@ Continue using official NBA IDs in the Phase 0 workflow. Require a
 verified mapping before joining forecasts or outcomes across
 these namespaces. The training cohort remains subject to the verified
 complete-season and cutoff acceptance criteria in [MM-901](tasks/MM-901.md).
+
+## December 3, 2026 — MM-902-B: keep the model, revise calibration measurement
+
+Michael proposed MM-902-B to investigate MM-902's missed calibration gate.
+Development-only evidence from MM-902's two folds found no calibration
+defect. The full model's ECE equals what a perfectly calibrated forecaster
+would show on the same predictions, its calibration intercept CI contains 0
+and its slope CI contains 1. Recalibration, stronger regularization and the
+predeclared season-phase correction each failed to reach a meaningful gain.
+**No new model version is introduced.** MM-902's artifacts, acceptance
+criteria and "keep experimental" result stand.
+
+The single-season ECE comparison has a sampling standard deviation near
+0.0095, larger than MM-902's 0.01 tolerance. Future calibration gates use
+`mm-902-b-calibration-v1` instead: calibration intercept and slope intervals
+plus a paired ECE-delta interval that fails only on evidence of harm. That
+protocol applies only to cohorts not yet evaluated. The first is the full
+2026–27 regular season, evaluated once after it ends and with no refit.
+Season drift in Elo's predictive strength and early-season underconfidence
+after Elo's season reset are the leading Phase 2 modeling questions. See
+[MM-902-B](tasks/MM-902-B.md).

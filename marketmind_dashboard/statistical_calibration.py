@@ -236,10 +236,10 @@ def _features(names: Sequence[str]) -> Featurizer:
 
 
 def _out_of_sample(seasons: Mapping[str, list[Example]], featurize: Featurizer,
-                   penalties: Sequence[float] = mm902.PENALTIES) -> tuple[float, dict[str, list[float]]]:
+                   penalties: Sequence[float] | None = None) -> tuple[float, dict[str, list[float]]]:
     """Select the penalty as MM-902 did, returning fold predictions at that penalty."""
     best = None
-    for penalty in penalties:
+    for penalty in penalties or mm902.PENALTIES:
         predictions, loss, games = {}, [], 0
         for end in (1, 2):
             training = [row for season in mm902.DEVELOPMENT[:end] for row in seasons[season]]
