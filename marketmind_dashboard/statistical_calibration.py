@@ -30,9 +30,19 @@ from .statistical_data import Example, load_season
 from .statistical_model import _sigmoid, fit
 
 
-PROTOCOL_VERSION = "mm-902-b-calibration-v1"
+# v1 (commit 602f12d) required whole intervals inside the bands; review showed that
+# fails a perfectly calibrated single season about half the time. v2 tests the
+# point estimate and publishes simulated operating characteristics. See the task record.
+PROTOCOL_VERSION = "mm-902-b-calibration-v2"
 MM902_FREEZE_ID = "58b2c748765ce3b8c3a9698c566b2f69fc5de38a11af16b4e1217eafb2d8f9a7"
 MM902_FORECASTS_SHA256 = "68386abba0c3858be122d2adf8fce408b01033393d9a278507db20ae3ed4ed70"
+MM902_REPORT_SHA256 = "c14a9cb3a531ee9d72623366ea20c2a98a6c6f3b7e95665f4ee98d0299918adc"
+CALIBRATION_GATES = {"intercept": (-0.20, 0.20), "slope": (0.75, 1.33)}
+GATE_SCENARIOS = (
+    (0.0, 1.0), (0.0, 1.1), (0.0, 1.2), (0.0, 1.5), (0.0, 0.8), (0.0, 0.67),
+    (0.2, 1.0), (0.3, 1.0), (-0.3, 1.0),
+)
+GATE_SIMULATIONS = 500
 ELO = "nba-elo-v1"
 FITTED = "nba-fitted-elo-v1"
 FIVE = "nba-logistic-five-v1"
@@ -53,6 +63,8 @@ ABLATIONS = {
     "ablation-point-diff-ten": ("elo_home_log_odds", "point_diff_diff_10"),
 }
 # Written before the season-phase test was run; see docs/tasks/MM-902-B.md.
+# P1 adds elo_log_odds * max(0, 1 - days/60); P2 adds elo_log_odds * min(1, days/170),
+# where days counts from the season's first scheduled game.
 PHASE_EARLY_DAYS = 60
 PHASE_SEASON_DAYS = 170
 PHASE_RULE = {
@@ -191,11 +203,16 @@ def summarize(rows: Sequence[Scored], models: Sequence[str] = ANALYZED,
                 intercept = slope = None
             phases.append({"phase": phase, "games": len(subset), "brier": brier(p, y),
                            "intercept": intercept, "slope": slope})
+        error = ece(probabilities, labels)
+        reference = perfect_calibration_ece(probabilities, draws=perfect_draws)
         report["models"][model] = {
             "brier": brier(probabilities, labels),
             "log_loss": log_loss(probabilities, labels),
-            "ece": ece(probabilities, labels),
-            "perfect_calibration_ece": perfect_calibration_ece(probabilities, draws=perfect_draws),
+            "ece": error,
+            "perfect_calibration_ece": reference,
+            # Binned ECE is biased upward at this sample size; subtracting the
+            # perfect-calibration mean is a rough debiasing, not an exact one.
+            "excess_ece": error - reference["mean"],
             "mean_probability": fsum(probabilities) / len(probabilities),
             "observed_home_rate": sum(labels) / len(labels),
             "calibration_intercept": point[f"{model}:intercept"],
@@ -206,13 +223,51 @@ def summarize(rows: Sequence[Scored], models: Sequence[str] = ANALYZED,
         }
     for candidate, reference in comparisons:
         key = f"{candidate}-{reference}"
+        delta, percentile = point[f"{key}:ece_delta"], bounds.get(f"{key}:ece_delta")
         report["paired"][key] = {
             "brier_delta": report["models"][candidate]["brier"] - report["models"][reference]["brier"],
-            "ece_delta": point[f"{key}:ece_delta"],
-            "ece_delta_ci_95": bounds.get(f"{key}:ece_delta"),
+            "ece_delta": delta,
+            # Neither interval has reliable coverage for a binned-ECE difference
+            # (the statistic is biased and its bootstrap distribution shifted), so
+            # both are reported and neither is used as a gate.
+            "ece_delta_ci_95_percentile": percentile,
+            "ece_delta_ci_95_basic": None if percentile is None else [2 * delta - percentile[1],
+                                                                       2 * delta - percentile[0]],
         }
     report["bootstrap"] = {"draws": draws, "seed": SEED, "block": "ISO calendar week"} if intervals else None
     return report
+
+
+def calibration_gates(intercept: float, slope: float) -> dict:
+    """Protocol v2 calibration gates: the point estimates must fall inside fixed bands."""
+    low, high = CALIBRATION_GATES["intercept"]
+    floor, ceiling = CALIBRATION_GATES["slope"]
+    result = {"intercept": low <= intercept <= high, "slope": floor <= slope <= ceiling}
+    return {**result, "passed": all(result.values())}
+
+
+def gate_operating_characteristics(probabilities: Sequence[float], *,
+                                   scenarios: Sequence[tuple[float, float]] = GATE_SCENARIOS,
+                                   simulations: int = GATE_SIMULATIONS, seed: int = SEED) -> list[dict]:
+    """How often the v2 gates pass when the forecasts' true calibration map is known.
+
+    Labels are simulated from logit P(y=1) = a + b * logit(p), so (0, 1) is a
+    perfectly calibrated forecaster and the pass rate there is 1 - false-fail rate.
+    """
+    logits = [_logit(p) for p in probabilities]
+    rng = Random(seed)
+    results = []
+    for intercept, slope in scenarios:
+        passes = {"intercept": 0, "slope": 0, "passed": 0}
+        for _ in range(simulations):
+            labels = [int(rng.random() < _sigmoid(intercept + slope * value)) for value in logits]
+            gates = calibration_gates(*recalibration(probabilities, labels))
+            for key in passes:
+                passes[key] += gates[key]
+        results.append({"true_intercept": intercept, "true_slope": slope, "games": len(logits),
+                        "simulations": simulations,
+                        **{f"pass_rate_{key}": count / simulations for key, count in passes.items()}})
+    return results
 
 
 def _phases(examples: Sequence[Example]) -> list[int]:
@@ -239,7 +294,10 @@ def _out_of_sample(seasons: Mapping[str, list[Example]], featurize: Featurizer,
                    penalties: Sequence[float] | None = None) -> tuple[float, dict[str, list[float]]]:
     """Select the penalty as MM-902 did, returning fold predictions at that penalty."""
     best = None
-    for penalty in penalties or mm902.PENALTIES:
+    grid = mm902.PENALTIES if penalties is None else tuple(penalties)
+    if not grid:
+        raise DataError("penalty grid must not be empty")
+    for penalty in grid:
         predictions, loss, games = {}, [], 0
         for end in (1, 2):
             training = [row for season in mm902.DEVELOPMENT[:end] for row in seasons[season]]
@@ -276,6 +334,19 @@ def _score(seasons: Mapping[str, list[Example]], predictions: Mapping[str, list[
             "ece": ece(probabilities, labels), "calibration_intercept": intercept, "calibration_slope": slope}
 
 
+def change_justified(baseline: Mapping, candidate: Mapping,
+                     minimum_gain: float = PHASE_RULE["minimum_pooled_brier_gain"]) -> dict:
+    """Apply the predeclared model-change rule to two development scores."""
+    gain = baseline["brier"] - candidate["brier"]
+    rule = {
+        "brier_gain": gain >= minimum_gain,
+        "every_fold": all(candidate["folds"][season]["brier"] < baseline["folds"][season]["brier"]
+                          for season in baseline["folds"]),
+        "log_loss": candidate["log_loss"] <= baseline["log_loss"],
+    }
+    return {"pooled_brier_gain": gain, "rule": rule, "justified": all(rule.values())}
+
+
 def _phase_candidates(seasons: Mapping[str, list[Example]], opens: Mapping[str, date],
                       baseline: dict) -> dict:
     full = _features(mm902.FEATURES[FULL])
@@ -283,25 +354,24 @@ def _phase_candidates(seasons: Mapping[str, list[Example]], opens: Mapping[str, 
     def days(row: Example) -> int:
         return (row.game.schedule_date - opens[row.season]).days
 
+    def elo(row: Example) -> float:
+        return row.values["elo_home_log_odds"]
+
     candidates = {
-        "phase-early-elo": lambda row: full(row) + (
-            row.values["elo_home_log_odds"] * max(0.0, 1 - days(row) / PHASE_EARLY_DAYS),),
-        "phase-linear-elo": lambda row: full(row) + (
-            row.values["elo_home_log_odds"] * min(1.0, days(row) / PHASE_SEASON_DAYS),),
+        # Predeclared before testing (P1, P2).
+        "phase-early-elo": (False, lambda row: full(row) + (
+            elo(row) * max(0.0, 1 - days(row) / PHASE_EARLY_DAYS),)),
+        "phase-linear-elo": (False, lambda row: full(row) + (elo(row) * min(1.0, days(row) / PHASE_SEASON_DAYS),)),
+        # Added after independent review, judged by the same rule.
+        "missing-indicator": (True, lambda row: full(row) + (float(row.values["point_diff_diff_10"] is None),)),
+        "elo-signed-square": (True, lambda row: full(row) + (elo(row) * abs(elo(row)),)),
     }
     results = {}
-    for name, featurize in candidates.items():
+    for name, (after_review, featurize) in candidates.items():
         penalty, predictions = _out_of_sample(seasons, featurize)
         score = _score(seasons, predictions)
-        gain = baseline["brier"] - score["brier"]
-        every_fold = all(score["folds"][s]["brier"] < baseline["folds"][s]["brier"] for s in score["folds"])
-        log_ok = score["log_loss"] <= baseline["log_loss"]
-        results[name] = {
-            "selected_penalty": penalty, **score, "pooled_brier_gain": gain,
-            "rule": {"brier_gain": gain >= PHASE_RULE["minimum_pooled_brier_gain"],
-                     "every_fold": every_fold, "log_loss": log_ok},
-            "justified": gain >= PHASE_RULE["minimum_pooled_brier_gain"] and every_fold and log_ok,
-        }
+        results[name] = {"added_after_review": after_review, "selected_penalty": penalty, **score,
+                         **change_justified(baseline, score)}
     return results
 
 
@@ -335,7 +405,8 @@ def _frozen_penalties(frozen_path: Path) -> tuple[dict, dict[str, float]]:
     return frozen, {version: frozen["models"][version]["selected"]["penalty"] for version in mm902.FEATURES}
 
 
-def development(bundle: Path, frozen_path: Path, *, draws: int = DRAWS, perfect_draws: int = PERFECT_DRAWS) -> dict:
+def development(bundle: Path, frozen_path: Path, *, draws: int = DRAWS, perfect_draws: int = PERFECT_DRAWS,
+                gate_simulations: int = GATE_SIMULATIONS) -> dict:
     """Out-of-sample calibration evidence from MM-902's development folds only."""
     frozen, penalties = _frozen_penalties(frozen_path)
     loaded = {season: load_season(bundle, season, expected_dataset_id=mm902.DATASET_ID)
@@ -370,8 +441,9 @@ def development(bundle: Path, frozen_path: Path, *, draws: int = DRAWS, perfect_
     for model in (FITTED, FULL):
         p = [predictions[model][i] for i in imputed]
         y = [mm902._label(validation[i]) for i in imputed]
-        missing[model] = {"games": len(imputed), "brier": brier(p, y), "mean_probability": fsum(p) / len(p),
-                          "observed_home_rate": sum(y) / len(y)}
+        missing[model] = {"games": len(imputed), "brier": brier(p, y) if p else None,
+                          "mean_probability": fsum(p) / len(p) if p else None,
+                          "observed_home_rate": sum(y) / len(y) if y else None}
 
     drift = {}
     for season, rows_in_season in seasons.items():
@@ -387,6 +459,7 @@ def development(bundle: Path, frozen_path: Path, *, draws: int = DRAWS, perfect_
             _, folds = _out_of_sample(seasons, _features(mm902.FEATURES[version]), (penalty,))
             curve[version][str(penalty)] = _score(seasons, folds)["brier"]
 
+    single_season = predictions[FULL][-len(seasons[mm902.DEVELOPMENT[-1]]):]
     report = {
         "protocol_version": PROTOCOL_VERSION,
         "dataset_id": mm902.DATASET_ID,
@@ -405,6 +478,11 @@ def development(bundle: Path, frozen_path: Path, *, draws: int = DRAWS, perfect_
         "season_phase_candidates": {
             "rule": PHASE_RULE, "early_days": PHASE_EARLY_DAYS, "season_days": PHASE_SEASON_DAYS,
             "baseline": FULL, "results": _phase_candidates(seasons, opens, ablations[FULL]),
+        },
+        "calibration_gates": CALIBRATION_GATES,
+        "gate_operating_characteristics": {
+            "basis": f"{FULL} out-of-sample predictions for {mm902.DEVELOPMENT[-1]}",
+            "results": gate_operating_characteristics(single_season, simulations=gate_simulations),
         },
     }
     return {**report, "report_id": sha256(_encoded(report)).hexdigest()}
@@ -425,7 +503,10 @@ def reanalyze(bundle: Path, frozen_path: Path, report_path: Path, forecasts_path
               draws: int = DRAWS, perfect_draws: int = PERFECT_DRAWS) -> dict:
     """Post-hoc uncertainty for MM-902's published holdout calibration result."""
     frozen, _ = _frozen_penalties(frozen_path)
-    published = json.loads(report_path.read_bytes())
+    raw_report = report_path.read_bytes()
+    if sha256(raw_report).hexdigest() != MM902_REPORT_SHA256:
+        raise DataError("holdout report does not match the published MM-902 report hash")
+    published = json.loads(raw_report)
     if (published.get("freeze_id") != frozen["freeze_id"]
             or published.get("forecasts_sha256") != MM902_FORECASTS_SHA256):
         raise DataError("holdout report does not belong to the published MM-902 run")
@@ -434,6 +515,8 @@ def reanalyze(bundle: Path, frozen_path: Path, report_path: Path, forecasts_path
     probabilities: dict[str, list[float]] = {model: [] for model in ANALYZED}
     for row in examples:
         for model in ANALYZED:
+            if row.game.game_id not in forecasts.get(model, {}):
+                raise DataError(f"published forecasts lack {model} for {row.game.game_id}")
             cutoff, value = forecasts[model][row.game.game_id]
             if datetime.fromisoformat(cutoff) != row.cutoff:
                 raise DataError("published forecast cutoff does not match the holdout game")
@@ -451,9 +534,16 @@ def reanalyze(bundle: Path, frozen_path: Path, report_path: Path, forecasts_path
         "post_hoc": True,
         "used_for_model_selection": False,
         "published_ece_reproduced": True,
+        "published_report_sha256": MM902_REPORT_SHA256,
         "published_promotion_criteria_unchanged": published["promotion_criteria_met"],
         "published_pilot_gate_passed": published["pilot_gate_passed"],
         "summary": summary,
+        # Descriptive only: protocol v2 was revised after this cohort's v1 result was known.
+        "v2_gates_applied_post_hoc": {
+            model: calibration_gates(summary["models"][model]["calibration_intercept"],
+                                     summary["models"][model]["calibration_slope"])
+            for model in ANALYZED
+        },
     }
     return {**report, "report_id": sha256(_encoded(report)).hexdigest()}
 
