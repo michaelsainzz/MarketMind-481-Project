@@ -289,7 +289,7 @@ class DashboardPilotTest(unittest.TestCase):
             self.assertNotIn("Cleveland Cavaliers · experimental", labels)
             self.assertNotIn("Cleveland Cavaliers · model", labels)
             withdrawn = [item.value for item in app.info if "game has started" in item.value]
-            self.assertEqual(len(withdrawn), 3)  # Elo, experimental and MM-908-A comparison panels
+            self.assertEqual(len(withdrawn), 4)  # Elo, experimental, MM-908-B preview, MM-908-A comparison
 
 
 class PairedExportTest(unittest.TestCase):
