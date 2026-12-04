@@ -1,4 +1,4 @@
-# Current handoff — December 3, 2026
+# Current handoff — December 4, 2026
 
 **December 8 course release: Phase 0 engineering and release rehearsal complete.**
 See [course scope](PROJECT.md) and the [NBA-005 verification and December 1
@@ -12,12 +12,19 @@ evidence gaps for measuring predictive performance.
 The [Phase 1 plan](product/PHASE-1.md) defines the scope and acceptance
 criteria. The December 8 course release remains Phase 0.
 
-| Task | Outcome | Dependencies | State |
+| Task | Outcome | Dependencies | Verified state |
 | --- | --- | --- | --- |
-| [MM-901](tasks/MM-901.md) | Audit NBA sources and deliver the versioned pregame data interface | NBA-002 data contract; NBA-006 baseline | Complete. Michael accountable. Four verified seasons, 4,920 games and a reproducible private bundle |
-| [MM-902](tasks/MM-902.md) | Train and evaluate the first statistical win forecast on the same games and cutoffs as Elo | MM-901 data and feature contract; NBA-006 baseline | Complete in [PR #19](https://github.com/michaelsainzz/MarketMind-481-Project/pull/19). Brier improved against both Elo references. Calibration gate missed, so the full model stays experimental. Independent review passed. Frozen artifact private |
-| [MM-902-B](tasks/MM-902-B.md) | Reproduce and investigate MM-902 calibration | MM-902 frozen artifacts and MM-901 bundle | [PR #20](https://github.com/michaelsainzz/MarketMind-481-Project/pull/20) incorporates independent review feedback. Keep the original model experimental. V2 screens global calibration only and was revised after the known 2025–26 v1 result. Independent v2 evaluation awaits full 2026–27 data |
-| [MM-908](tasks/MM-908.md) | Keep **Elo Win Forecast** visible. Add a separate experimental forecast and paired export with model provenance | NBA-004 dashboard; NBA-006 baseline; MM-902 reviewed model for integration | Verified real-artifact replay, time-controlled live serving and paired export in [PR #21](https://github.com/michaelsainzz/MarketMind-481-Project/pull/21). Public pregame evidence remains pending |
+| [MM-901](tasks/MM-901.md) | Versioned NBA pregame data | NBA-002, NBA-006 | Complete in [PR #15](https://github.com/michaelsainzz/MarketMind-481-Project/pull/15) (`917fae8`). Four verified seasons, 4,920 games and a reproducible private bundle. |
+| [MM-902](tasks/MM-902.md) / [MM-902-A](tasks/MM-902-A.md) | Frozen forecast and paired historical evaluation | MM-901, NBA-006 | Complete in [PR #19](https://github.com/michaelsainzz/MarketMind-481-Project/pull/19) (`48d0e4b`), with the evaluator from [PR #17](https://github.com/michaelsainzz/MarketMind-481-Project/pull/17) (`23ac7c6`). Brier improved against both Elo references. The calibration safeguard was missed. The model stays experimental. |
+| [MM-902-B](tasks/MM-902-B.md) | Calibration diagnostics and protocol | MM-902, MM-901 private bundle | Complete in [PR #20](https://github.com/michaelsainzz/MarketMind-481-Project/pull/20) (`a27865a`). Diagnostic rework preserves the frozen model and original holdout. The proposed v2 screen covers global calibration. |
+| [MM-908](tasks/MM-908.md) | Experimental forecast alongside Elo and Kalshi, with paired export | NBA-004, NBA-006, MM-902 | Complete in [PR #21](https://github.com/michaelsainzz/MarketMind-481-Project/pull/21) (`c39de90`). Real-artifact replay and time-controlled live serving verified. Actual public pregame evidence is pending. |
+| [MM-908-A](tasks/MM-908-A.md) | Per-team model-to-ask comparisons and estimated gross edge | MM-908, validated pregame quotes | Plan complete. Ready for Michael to assign Claude. |
+
+Phase 1 engineering has a merged experimental dashboard. The demo replay uses
+the reviewed private MM-902 model. A December 4 public check found three
+completed games and zero eligible prospective rows. Verify one eligible
+public pregame run with timestamped paired forecasts and quotes, then resolve
+observations against NBA finals. The December 8 course scope remains Phase 0.
 
 <a name="phase-0-build-queue"></a>
 

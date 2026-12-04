@@ -4,8 +4,10 @@
 the [Phase 0 scope](../PROJECT.md#december-8-course-release-phase-0). Phase 1
 starts with NBA regular-season pregame winners and asks whether a supervised
 model can produce better win probabilities than the existing Elo baseline.
-This plan records the work and acceptance criteria. Implementation and
-performance remain pending.
+This plan records the work and acceptance criteria. The first model is
+[merged](../tasks/MM-902.md) and remains experimental after missing the
+calibration safeguard. See the [verified delivery status](../STATUS.md#phase-1-build-queue)
+for the merged calibration follow-up and experimental dashboard.
 
 ## What we have
 
@@ -99,9 +101,30 @@ Runtime tool-calling research remains Phase 4.
 | --- | --- | --- |
 | MM-901 — Data and feature audit | [Source and coverage audit](MM-901-SOURCES.md), [versioned feature contract](MM-901-CONTRACT.md) and historical cutoff sample. Technical enabler. | Michael (confirmed owner) / Complete. [Frozen historical handoff](../tasks/MM-902-HANDOFF.md) |
 | MM-902 — First learned model | Reproduce a chronological experiment with the three references above and a small feature ablation. Phase 2 expands datasets and candidates after the pilot. | Michael / Complete in PR #19. [Results](../tasks/MM-902.md): Brier gain, calibration gate missed, experimental |
-| MM-902-B — Calibration follow-up | Development-only candidate comparisons and descriptive 2025–26 reanalysis. The first independent v2 global calibration screen uses the full 2026–27 season with the original skill gates and shared cohort criteria. | Michael / [Investigation complete](../tasks/MM-902-B.md). Keep the frozen model experimental. |
-| MM-908 — Forecast presentation | Record the paired export and dashboard contract, then show an eligible experimental model beside Elo in a separately reviewed pilot. | Shared / [Independently verified](../tasks/MM-908.md). Public pregame evidence remains pending |
+| MM-902-B — Calibration follow-up | Development-only candidate comparisons and descriptive 2025–26 reanalysis. The first independent v2 global calibration screen uses the full 2026–27 season with the original skill gates and shared cohort criteria. | Michael / Complete in PR #20 (`a27865a`). [Global calibration screen](../tasks/MM-902-B.md). |
+| MM-908 — Forecast presentation | Record the paired export and dashboard contract, then show an eligible experimental model beside Elo in a separately reviewed pilot. | Shared / Complete in PR #21 (`c39de90`). [Verified integration](../tasks/MM-908.md). |
 
 The team confirms assignments. The PM coordinates separate review. This
 planning slice used the merged Phase 0 code and saved public evidence.
 No new data source or model dependency was installed for the plan.
+
+## MM-908-A — Model-to-market comparison
+
+MM-908-A is ready for Michael to assign. Follow the
+[task record](../tasks/MM-908-A.md). Compare each team's eligible Elo and
+experimental probabilities with its own matched Kalshi YES ask. Show signed
+gross gaps, freshness, liquidity and missing coverage. Keep fees and fill
+assumptions visible. Prices stay downstream from the forecasts. This Phase 1
+child is outside the December 8 Phase 0 release gate.
+
+## Phase 1 closeout evidence
+
+The calibration and dashboard changes are merged. The integrated regression
+suite and private-artifact replay passed. Verify one eligible live pregame path
+with the real artifact, including observed cutoffs and tipoff withdrawal.
+Freeze the collection protocol
+and log aligned forecast/quote observations before tipoff. Resolve them against
+NBA finals and report paired counts, coverage, scores and uncertainty separately
+from replay. Complete the MM-908-A comparison under its own review. A full
+2026–27 reconstructed confirmation and prospective model promotion require
+additional evidence beyond the December 8 demonstration.
