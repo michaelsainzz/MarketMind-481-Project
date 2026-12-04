@@ -98,7 +98,7 @@ class DashboardHeaderGateTest(unittest.TestCase):
         with (patch.object(live, "load_live_slate", lambda **_: slate),
               patch.object(live, "utc_now", lambda: PREGAME)):
             app = AppTest.from_file(str(APP), default_timeout=10).run()
-            app.radio[0].set_value("Live today").run()
+            app.sidebar.radio[0].set_value("Live today").run()
         self.assertFalse(app.exception)
         html = header_html(app)
         self.assertEqual(percents(html), [])
