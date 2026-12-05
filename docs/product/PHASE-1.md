@@ -133,8 +133,13 @@ bankroll tracking remain future work.
 The integrated regression suite and private-artifact replay passed. The
 December 4 public pregame check recorded two eligible games, and a
 controlled-clock test verified withdrawal at tipoff and confirmed start.
-Resolve the recorded observations against NBA finals. Freeze the collection
-protocol for a larger sample and report paired counts, coverage, scores and
-uncertainty separately from replay. A full 2026–27 reconstructed confirmation
+Both December 4 observations were resolved against NBA finals on
+December 5. Both models picked both winners. The experimental model's mean
+Brier score was 0.177, against 0.239 for Elo and 0.250 for 50/50, on two
+games. See the [MM-908-A outcomes](../tasks/MM-908-A.md#december-4-outcomes).
+Two games show only that the pipeline works end to end, not skill.
+Remaining before closeout: freeze the collection protocol for a larger
+sample and report paired counts, coverage, scores and uncertainty
+separately from replay. A full 2026–27 reconstructed confirmation
 and prospective model promotion require additional evidence beyond the
 December 8 demonstration.
