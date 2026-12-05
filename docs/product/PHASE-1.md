@@ -140,6 +140,9 @@ games. See the [MM-908-A outcomes](../tasks/MM-908-A.md#december-4-outcomes).
 Two games show only that the pipeline works end to end, not skill.
 Remaining before closeout: freeze the collection protocol for a larger
 sample and report paired counts, coverage, scores and uncertainty
-separately from replay. A full 2026–27 reconstructed confirmation
+separately from replay. The draft protocol is
+[MM-910](../tasks/MM-910.md): a fixed T−60 decision time, 30 days, and the
+MM-902 metrics and bootstrap. It says up front that 30 days will most
+likely be inconclusive. A full 2026–27 reconstructed confirmation
 and prospective model promotion require additional evidence beyond the
 December 8 demonstration.
