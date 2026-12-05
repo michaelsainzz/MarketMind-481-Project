@@ -262,3 +262,18 @@ HTTPS reads now verify certificates against the `certifi` bundle (declared in
 `requirements-dashboard.txt`) unless `SSL_CERT_FILE` or `SSL_CERT_DIR` is set,
 because the python.org macOS Python has no usable system trust store and Live
 today failed there with `CERTIFICATE_VERIFY_FAILED`. Verification stays on.
+
+## December 5, 2026 — Phase 1 complete; carry-over becomes Pre-Phase 2
+
+Michael marked Phase 1 complete. It answered its question: on the
+2025–26 holdout the learned model beat unchanged and fitted Elo on Brier
+score, with intervals below zero, but missed the calibration safeguard,
+so it stays experimental. The plan allows that outcome and requires
+publishing it.
+
+The unfinished evidence stays attached to Phase 1 rather than being
+dropped. It moves to a Pre-Phase 2 stage before Phase 2: the prospective
+record (MM-910), the v2 calibration confirmation on the full 2026–27
+season, and schedule-history inputs (MM-911, proposed). Pre-Phase 2 is
+deferred until after the December 10 presentation; MM-910's scoring
+additions are not built. See [Pre-Phase 2](product/PRE-PHASE-2.md).

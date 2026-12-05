@@ -1,14 +1,21 @@
-# Current handoff — December 4, 2026
+# Current handoff — December 5, 2026
 
 **December 8 course release: Phase 0 engineering and release rehearsal complete.**
 See [course scope](PROJECT.md) and the [NBA-005 verification and December 1
 backtest](tasks/NBA-005.md). The release candidate was checked in a fresh
 Python 3.11 environment. The December 1 accessible logs contain no eligible pregame
 Elo forecast. Two December 4 pregame observations now provide initial
-prospective evidence, resolved against NBA finals on December 5. A larger
-paired sample is pending.
+prospective evidence, resolved against NBA finals on December 5.
 
-## Phase 1 build queue
+**Phase 1 complete.** The learned model beat Elo on Brier score over a
+full held-out season but missed the calibration safeguard, so it stays
+experimental. The unfinished Phase 1 evidence carries over to
+[Pre-Phase 2](product/PRE-PHASE-2.md), deferred until after the
+December 10 presentation.
+
+<a name="phase-1-build-queue"></a>
+
+## Phase 1 build queue (Complete)
 
 The [Phase 1 plan](product/PHASE-1.md) defines the scope and acceptance
 criteria. The December 8 course release remains Phase 0.
@@ -21,7 +28,6 @@ criteria. The December 8 course release remains Phase 0.
 | [MM-908](tasks/MM-908.md) | Experimental forecast alongside Elo and Kalshi, with paired export | NBA-004, NBA-006, MM-902 | Complete in [PR #21](https://github.com/michaelsainzz/MarketMind-481-Project/pull/21) (`c39de90`). Real-artifact replay and time-controlled live serving verified. December 4 public pregame verification is recorded in the MM-908-A task. |
 | [MM-908-A](tasks/MM-908-A.md) | Per-team model-to-ask comparisons and estimated gross edge | MM-908, validated pregame quotes | Complete in [PR #23](https://github.com/michaelsainzz/MarketMind-481-Project/pull/23). Verified on the reviewed freeze in replay and two public pregame matchups. |
 | [MM-908-B](tasks/MM-908-B.md) | Two-team paper budget and win/loss payout preview | MM-908-A, validated pregame YES asks | Complete in [PR #25](https://github.com/michaelsainzz/MarketMind-481-Project/pull/25) (`f1585c6`). Codex accepted after four review rounds. Exact whole-contract preview, adopted into the MM-909 design. Preview only; no position is saved. |
-| [MM-910](tasks/MM-910.md) | Frozen prospective collection protocol (`prospective-v1`) and 30-day report | MM-908, NBA-003, MM-902-A evaluator | Draft, deferred until after the December 10 presentation. Not built; needs three scoring additions, scheduler approval and a freeze commit before collection starts. |
 | [MM-909](tasks/MM-909.md) | Dashboard visual redesign: theme, wide layout, two-team probability header | NBA-004, MM-908, MM-908-A | Complete in [PR #26](https://github.com/michaelsainzz/MarketMind-481-Project/pull/26) (`da52ae7`). Antigravity accepted with no blocking findings; low findings addressed in a follow-up. Presentation only. |
 
 The Phase 1 experimental dashboard shows per-team gross comparisons with
@@ -32,12 +38,24 @@ preview shows each eligible team's cost, win payout and loss before fees.
 Both December 4 games were resolved on December 5: both models picked both
 winners. On these two games the experimental model's Brier score was 0.177,
 against 0.239 for Elo ([outcomes](tasks/MM-908-A.md#december-4-outcomes)).
-Broader prospective evaluation remains pending. The December 8
+The larger prospective sample moved to Pre-Phase 2. The December 8
 course scope remains Phase 0.
 
 A fresh clone now runs the full demo, including the experimental panel and
 Live today, after `pip install -r requirements-dashboard.txt`. See the
 December 4 decision on shipping the reviewed coefficients.
+
+## Pre-Phase 2 queue (Deferred)
+
+[Pre-Phase 2](product/PRE-PHASE-2.md) holds the Phase 1 evidence that
+carries over. None of it changes the Phase 1 result or the December 10
+presentation. Work starts after the presentation.
+
+| Task | Outcome | Dependencies | Verified state |
+| --- | --- | --- | --- |
+| [MM-910](tasks/MM-910.md) | Frozen prospective collection protocol (`prospective-v1`) and 30-day report | MM-908, NBA-003, MM-902-A evaluator | Draft, deferred until after the December 10 presentation. Not built; needs three scoring additions, scheduler approval and a freeze commit before collection starts. |
+| MM-902-B v2 confirmation | One independent run of the v2 calibration screen on the full 2026–27 regular season | MM-902-B, frozen MM-902 model, season end | Waiting on the season to end in April 2027. |
+| MM-911 (proposed) | Schedule-history audit for rest, back-to-back and venue inputs | MM-901 contract | Proposed; no task record yet. |
 
 <a name="phase-0-build-queue"></a>
 

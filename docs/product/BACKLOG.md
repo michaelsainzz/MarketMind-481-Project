@@ -69,6 +69,17 @@ dependent stories approach readiness.
 | [MM-908-A](../tasks/MM-908-A.md) / 1 | As a dashboard user, I can compare each model's probability with the matched Kalshi YES ask and see when neither eligible contract shows positive estimated gross edge. | December 4 assignment. MM-908 reviewed merge, NBA/Kalshi pregame matcher and the private MM-902 freeze for verification. | Claude / P1 / Complete in [PR #23](https://github.com/michaelsainzz/MarketMind-481-Project/pull/23), with replay and public pregame verification |
 | [MM-908-B](../tasks/MM-908-B.md) / 1 | Enter a paper budget and compare what each NBA winner contract would cost, pay out, or lose. | MM-908-A market matching and freshness. First step toward a paper-money test. | Claude / P1 / Complete in [PR #25](https://github.com/michaelsainzz/MarketMind-481-Project/pull/25), Codex-accepted |
 
+## Pre-Phase 2 carry-over
+
+Phase 1 evidence moved to [Pre-Phase 2](PRE-PHASE-2.md) on December 5,
+2026. Deferred until after the December 10 presentation.
+
+| ID / phase | Story | Dependencies | Owner / priority / state |
+| --- | --- | --- | --- |
+| [MM-910](../tasks/MM-910.md) / Pre-2 | As an evaluator, I can compare Elo and the experimental model on forecasts saved 60 minutes before tipoff, under a protocol frozen before collection. | NBA-003, MM-908, MM-902-A evaluator; approval for an unattended snapshot job. | Team to confirm / P1 / Draft, deferred |
+| MM-902-B v2 / Pre-2 | As an evaluator, I can see the v2 calibration screen's first independent result. | Frozen MM-902 model; end of the 2026–27 regular season. | Michael / P1 / Waiting on data |
+| MM-911 / Pre-2 | As a forecaster, I can use rest, back-to-back and venue inputs with verified as-of schedule evidence. | MM-901 contract and a schedule-history source audit. | Team to confirm / P2 / Proposed |
+
 ## Historical November backlog
 
 The original proposal's stories and their November planning states follow.

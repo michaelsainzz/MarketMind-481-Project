@@ -1,6 +1,7 @@
 # Phase 1 — NBA data and first learned win forecast
 
-**Planning approved December 1, 2026.** The December 8 course release follows
+**Complete December 5, 2026.** Remaining evidence carries over to
+[Pre-Phase 2](PRE-PHASE-2.md). **Planning approved December 1, 2026.** The December 8 course release follows
 the [Phase 0 scope](../PROJECT.md#december-8-course-release-phase-0). Phase 1
 starts with NBA regular-season pregame winners and asks whether a supervised
 model can produce better win probabilities than the existing Elo baseline.
@@ -138,11 +139,12 @@ December 5. Both models picked both winners. The experimental model's mean
 Brier score was 0.177, against 0.239 for Elo and 0.250 for 50/50, on two
 games. See the [MM-908-A outcomes](../tasks/MM-908-A.md#december-4-outcomes).
 Two games show only that the pipeline works end to end, not skill.
-Remaining before closeout: freeze the collection protocol for a larger
-sample and report paired counts, coverage, scores and uncertainty
-separately from replay. The draft protocol is
-[MM-910](../tasks/MM-910.md): a fixed T−60 decision time, 30 days, and the
-MM-902 metrics and bootstrap. It says up front that 30 days will most
-likely be inconclusive. A full 2026–27 reconstructed confirmation
-and prospective model promotion require additional evidence beyond the
-December 8 demonstration.
+
+**Phase 1 is complete.** It answered its question: the learned model beat
+both Elo references on held-out Brier score but missed the calibration
+safeguard, so it stays experimental, as the plan allows. Three pieces of
+evidence carry over to [Pre-Phase 2](PRE-PHASE-2.md): the larger
+prospective record ([MM-910](../tasks/MM-910.md), draft protocol), the
+v2 calibration confirmation on the full 2026–27 season, and the
+schedule-history inputs (rest, back-to-back, venue) that MM-902 had to
+leave out. Model promotion still requires additional evidence.
