@@ -1,13 +1,21 @@
-# Current handoff — December 4, 2026
+# Current handoff — December 5, 2026
 
 **December 8 course release: Phase 0 engineering and release rehearsal complete.**
 See [course scope](PROJECT.md) and the [NBA-005 verification and December 1
 backtest](tasks/NBA-005.md). The release candidate was checked in a fresh
 Python 3.11 environment. The December 1 accessible logs contain no eligible pregame
 Elo forecast. Two December 4 pregame observations now provide initial
-prospective evidence. Outcomes and a larger paired sample are pending.
+prospective evidence, resolved against NBA finals on December 5.
 
-## Phase 1 build queue
+**Phase 1 complete.** The learned model beat Elo on Brier score over a
+full held-out season but missed the calibration safeguard, so it stays
+experimental. The unfinished Phase 1 evidence carries over to
+[Pre-Phase 2](product/PRE-PHASE-2.md), deferred until after the
+December 10 presentation.
+
+<a name="phase-1-build-queue"></a>
+
+## Phase 1 build queue (Complete)
 
 The [Phase 1 plan](product/PHASE-1.md) defines the scope and acceptance
 criteria. The December 8 course release remains Phase 0.
@@ -27,12 +35,27 @@ matched Kalshi YES asks. The reviewed MM-902 model, now bundled with the reposit
 demo replay. A December 4 check captured matched quotes and both forecasts
 before tipoff for Philadelphia–Atlanta and San Antonio–Dallas. A paper budget
 preview shows each eligible team's cost, win payout and loss before fees.
-Outcome resolution and broader prospective evaluation remain pending. The December 8
+Both December 4 games were resolved on December 5: both models picked both
+winners. On these two games the experimental model's Brier score was 0.177,
+against 0.239 for Elo ([outcomes](tasks/MM-908-A.md#december-4-outcomes)).
+The larger prospective sample moved to Pre-Phase 2. The December 8
 course scope remains Phase 0.
 
 A fresh clone now runs the full demo, including the experimental panel and
 Live today, after `pip install -r requirements-dashboard.txt`. See the
 December 4 decision on shipping the reviewed coefficients.
+
+## Pre-Phase 2 queue (Deferred)
+
+[Pre-Phase 2](product/PRE-PHASE-2.md) holds the Phase 1 evidence that
+carries over. None of it changes the Phase 1 result or the December 10
+presentation. Work starts after the presentation.
+
+| Task | Outcome | Dependencies | Verified state |
+| --- | --- | --- | --- |
+| [MM-910](tasks/MM-910.md) | Frozen prospective collection protocol (`prospective-v1`) and 30-day report | MM-908, NBA-003, MM-902-A evaluator | Draft, deferred until after the December 10 presentation. Not built; needs three scoring additions, scheduler approval and a freeze commit before collection starts. |
+| MM-902-B v2 confirmation | One independent run of the v2 calibration screen on the full 2026–27 regular season | MM-902-B, frozen MM-902 model, season end | Waiting on the season to end in April 2027. |
+| MM-911 (proposed) | Schedule-history audit for rest, back-to-back and venue inputs | MM-901 contract | Proposed; no task record yet. |
 
 <a name="phase-0-build-queue"></a>
 

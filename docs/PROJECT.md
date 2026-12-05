@@ -91,6 +91,7 @@ planning and prospective collection begins after the full protocol is ready.
 | Phase | Deliverable and exit evidence |
 | --- | --- |
 | 1. NBA data and first learned forecast | Audit historical coverage, build pregame team features, and run the first supervised comparison against Elo. Plan a separate experimental dashboard forecast alongside **Elo Win Forecast**. |
+| Pre-2. Phase 1 carry-over | Finish the Phase 1 evidence: a frozen prospective record, the v2 calibration confirmation on the full 2026–27 season and schedule-history inputs. See [Pre-Phase 2](product/PRE-PHASE-2.md). |
 | 2. Advanced statistics | Expand the Phase 1 experiment with verified box-score and player/context inputs and more expressive NBA-only models. Report calibration, coverage and uncertainty on chronological holdouts. |
 | 3. Market-informed forecasts | Evaluate a separately labeled quote-informed model against NBA-only variants and a quote-only benchmark on matched games and decision times. Preserve raw asks separately. |
 | 4. Runtime research agent | Start with one bounded tool-calling workflow for approved sources. Record citations, timestamps, tool calls and stop reasons. Test its incremental contribution with and without research. |
