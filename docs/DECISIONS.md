@@ -277,3 +277,7 @@ record (MM-910), the v2 calibration confirmation on the full 2026–27
 season, and schedule-history inputs (MM-911, proposed). Pre-Phase 2 is
 deferred until after the December 10 presentation; MM-910's scoring
 additions are not built. See [Pre-Phase 2](product/PRE-PHASE-2.md).
+
+## December 7, 2026 — Bounded Phase 1.5 game recap generator
+
+Michael Sainz approved the [Phase 1.5 plan](product/PHASE-1-5.md) and owns MM-912–914. Use available Elo and experimental logistic forecasts, immutable as-of inputs, separate validated YES asks and verified NBA finals. Prefer local Ollama Qwen 3.5 9B, subject to exact tag/access and hardware verification; no cloud or automatic download. Deterministic evidence, calculations, validation and fallback protect against unsupported claims and hindsight. This is an explanation layer, not model promotion, research, trading or a change to Phase 0/Pre-Phase 2. Planning only; no feature implementation or presentation work.
