@@ -4,7 +4,7 @@
 
 | Owner | Priority | State | Rough effort | Dependencies |
 | --- | --- | --- | --- | --- |
-| Michael Sainz | P0 | Accepted by separate Codex review; awaiting merge (PR __PR__) | 45–60 min | NBA-003, NBA-006 and MM-908 |
+| Michael Sainz | P0 | Accepted by separate Codex review; awaiting merge (PR [#33](https://github.com/michaelsainzz/MarketMind-481-Project/pull/33)) | 45–60 min | NBA-003, NBA-006 and MM-908 |
 
 ## Codex assignment
 
@@ -67,7 +67,7 @@ Result on December 7, 2026 at the accepted revision (bundled reviewed freeze `58
 
 ## Task record
 
-- Task ID / issue / PR: MM-AI-002 / PR __PR__
+- Task ID / issue / PR: MM-AI-002 / PR [#33](https://github.com/michaelsainzz/MarketMind-481-Project/pull/33)
 - Human owner: Michael Sainz
 - Goal: the immutable pregame evidence record, its snapshot store and final resolution for the recap generator.
 - Acceptance criteria (declared before coding): the acceptance checks above, read against contract steps 1–3 of the [Phase 1.5 plan](../product/PHASE-1-5.md).
@@ -84,5 +84,5 @@ Result on December 7, 2026 at the accepted revision (bundled reviewed freeze `58
 - Rework cycles / first-candidate accepted: 7 rework cycles; first candidate not accepted.
 - Outcome: accepted by separate review; awaiting Michael's merge decision.
 - Cost / tokens: unknown.
-- Final commit / PR: reviewed code at 0f40122 (rebased as 67b15d4); PR __PR__.
+- Final commit / PR: reviewed code at 0f40122 (rebased as 67b15d4); PR [#33](https://github.com/michaelsainzz/MarketMind-481-Project/pull/33).
 - Limitations / next step: Elo ratings are not captured, so Elo has no input breakdown. Validation trusts the bundled freeze and the matcher's earlier team/rule checks; it cannot re-prove values that were never saved (for example the raw schedule behind the features). The tricode table needs an edit if the league adds or renames a team. Replay snapshots differ only by `recorded_at` from run to run, which is intended (each save is its own record) but grows the directory; MM-AI-004 owns cache size and retention. Real live-slate snapshots were not exercised against the network in this task (tests shift the saved replay in time). Next: MM-AI-003 consumes `record.envelope` and evidence IDs with the MM-AI-001 client.
