@@ -1,6 +1,6 @@
 # Phase 1.5 — Automated Game Recap & Insight Generator
 
-Approved December 7, 2026 by Michael Sainz (accountable human owner for all tasks). Planning only; implementation awaits explicit tasking. Phase 0 remains the December 8 release; Phase 1 is complete and the learned model stays experimental. This is a small optional slice, not the Phase 4 research agent or a prerequisite for deferred Pre-Phase 2.
+Approved December 7, 2026 by Michael Sainz (accountable human owner for all tasks). Implementation proceeds one explicitly assigned task at a time; MM-AI-001 is complete (PR #32). Phase 0 remains the December 8 release; Phase 1 is complete and the learned model stays experimental. This is a small optional slice, not the Phase 4 research agent or a prerequisite for deferred Pre-Phase 2.
 
 ## Product outcome and boundaries
 
@@ -27,7 +27,7 @@ Main at 1948126381b23f3b5587df1bcc1f79596088050d (PR #30) has Phase 0/1 complete
 
 | Task | Assignment | Rough effort | Dependencies | State |
 | --- | --- | --- | --- | --- |
-| [MM-AI-001 — Local LLM integration](../tasks/MM-AI-001.md) | Install Ollama on the development machine, configure Qwen 3.5 9B and implement a Python client with bounded requests and error handling. | 30–45 min | Python 3.11+ | Accepted in [PR #32](https://github.com/michaelsainzz/MarketMind-481-Project/pull/32) (Codex), awaiting merge |
+| [MM-AI-001 — Local LLM integration](../tasks/MM-AI-001.md) | Install Ollama on the development machine, configure Qwen 3.5 9B and implement a Python client with bounded requests and error handling. | 30–45 min | Python 3.11+ | Complete in [PR #32](https://github.com/michaelsainzz/MarketMind-481-Project/pull/32), Codex-accepted |
 | [MM-AI-002 — Game context builder](../tasks/MM-AI-002.md) | Aggregate Elo, experimental logistic forecasts, eligible market prices and available feature contributions into versioned JSON. | 45–60 min | NBA-003, NBA-006 and MM-908 | Ready |
 | [MM-AI-003 — Insight generation](../tasks/MM-AI-003.md) | Create pregame and postgame prompts, structured responses and factual grounding rules. | 45–60 min | MM-AI-001 and MM-AI-002 | Planned |
 | [MM-AI-004 — Dashboard integration](../tasks/MM-AI-004.md) | Display, generate and cache pregame insights and final recaps in the existing game dashboard. | 30–45 min | MM-AI-002 and MM-AI-003 | Planned |
