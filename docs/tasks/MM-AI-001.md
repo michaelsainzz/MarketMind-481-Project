@@ -32,7 +32,7 @@ The client is off by default. Settings are environment variables (blank means de
 | Variable | Default | Rule |
 | --- | --- | --- |
 | `MARKETMIND_LLM_ENABLED` | `false` | `true/false`, `1/0`, `yes/no`, `on/off` |
-| `MARKETMIND_OLLAMA_ENDPOINT` | `http://127.0.0.1:11434` | `http://` on `127.0.0.1`, `[::1]` or `localhost` (pinned to 127.0.0.1); no credentials, path, query or fragment |
+| `MARKETMIND_OLLAMA_ENDPOINT` | `http://127.0.0.1:11434` | The authority must be exactly `127.0.0.1`, `[::1]` or `localhost` (pinned to 127.0.0.1) with an optional decimal port; no credentials, path, query, fragment or encoded forms |
 | `MARKETMIND_OLLAMA_MODEL` | `qwen3.5:9b` | Ollama tag |
 | `MARKETMIND_OLLAMA_FALLBACK_MODEL` | none | Installed tag tried only if the primary is not installed |
 | `MARKETMIND_OLLAMA_TIMEOUT_SECONDS` | `60` | 0.1–300, one overall deadline per request |
@@ -55,11 +55,11 @@ else:
 ```
 
 - `generate` sends one non-streaming `POST /api/chat` with the schema as `format`, `think: false`, temperature 0, seed 481, the token budget and context size. `response_schema` must be a JSON object schema of at most 16 KiB; prompt plus system text at most 32,000 characters.
-- `GenerationResult` carries `data`, `requested_model`, the server-reported `model`, `used_fallback`, wall `latency_seconds`, and Ollama's `prompt_tokens`, `output_tokens`, `load_seconds`, `eval_seconds`, `server_total_seconds` and `output_tokens_per_second`.
+- `GenerationResult` carries `data`, `requested_model` (the tag actually sent, so the fallback tag when one was used), the server-reported `model` (required; a response without it is `invalid_response`), `used_fallback`, wall `latency_seconds`, and Ollama's `prompt_tokens`, `output_tokens`, `load_seconds`, `eval_seconds`, `server_total_seconds` and `output_tokens_per_second`.
 - `GenerationFailure.kind` is one of `disabled`, `invalid_config`, `invalid_request`, `server_unavailable`, `timeout`, `redirect`, `model_missing`, `http_error`, `response_too_large`, `invalid_response`, `invalid_json`, `truncated`. Server, network and model problems never raise.
-- `model=` selects a tag explicitly and skips the fallback; `allow_fallback=False` turns it off for a call. The fallback is tried only after the server answers that the primary is not installed (HTTP 404 `model '…' not found`), so one action never spends two inferences. A timeout, server error or bad output is returned as is.
+- `model=` selects a tag explicitly and skips the fallback; `allow_fallback=False` turns it off for a call. The fallback is tried only after the server answers HTTP 404 with Ollama's exact wording for that same tag (`model '<tag>' not found`, or the older `model "<tag>" not found, try pulling it first`), so one action never spends two inferences. Any other 404, timeout, server error, incomplete body or bad output is returned as is. To record the digest of the model that answered, call `find_installed_model(result.requested_model)`.
 - Identity for cache keys and records: `version()` (`GET /api/version`), `installed_models()` / `find_installed_model(tag)` (`GET /api/tags`, includes the digest) and `model_details(tag)` (`POST /api/show`: family, parameter size, quantization, format, runner, context length, capabilities, whether `think: false` is accepted). MLX builds leave quantization blank in `/api/tags`, so use `model_details` for it.
-- The transport uses `http.client` directly: no redirects are followed (any 3xx is `redirect`), environment proxies are never consulted, the deadline covers connect, wait and the whole body, and bodies over 1 MiB are refused.
+- The transport uses `http.client` directly, so environment proxies are never consulted. Any 3xx is `redirect`, classified from its headers without reading the body, and never followed. One absolute deadline covers connect, send, headers, chunk framing and body: after connecting, a watchdog shuts the socket down at the deadline. Bodies over 1 MiB are refused, and a body shorter than its `Content-Length` is `server_unavailable`, never a success. JSON must be standard: NaN, Infinity, overflowing numbers like `1e999` and excessive nesting are rejected. Timing and token fields that are negative or implausibly large are dropped, not fatal.
 - Not done here (MM-AI-003): checking `data` against the schema, evidence IDs and numbers, and the deterministic fallback text. Ollama's grammar constrains the output, but the client still treats it as untrusted.
 
 ## Installed model
@@ -78,7 +78,7 @@ On Apple silicon, Ollama 0.40.21 resolved the plain `qwen3.5:9b` tag to its MLX 
 
 ## Real local smoke
 
-`python scripts/local_llm_smoke.py --runs 3` (smoke `mm-ai-001-smoke-v1`, December 7, 2026). The synthetic prompt uses fictional Team A / Team B evidence items E1–E3. Each run checks the favored team, that both model items are cited, that only known IDs appear, exact keys, and that the summary adds no number absent from the evidence.
+`python scripts/local_llm_smoke.py --runs 3` (smoke `mm-ai-001-smoke-v1`, December 7, 2026). The synthetic prompt uses fictional Team A / Team B evidence items E1–E3. Each run checks exact keys, the favored team, well-formed IDs that cite both model items and only known IDs, and that the summary names Team A, does not name Team B and repeats no number absent from the evidence. The report passes only if every answer passes and the server version, installed digest and `/api/show` details were all read. These checks test one prompt; they do not prove free text is faithful, which MM-AI-003 owns.
 
 | Run | Condition | Wall latency | Model load | Generation | Prompt / output tokens | Output tok/s | Checks |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -88,14 +88,17 @@ On Apple silicon, Ollama 0.40.21 resolved the plain `qwen3.5:9b` tag to its MLX 
 | 1 | Unloaded, files cached | 6.49 s | 4.01 s | 1.78 s | 156 / 41 | 23.0 | pass |
 | 2 | Warm | 1.96 s | 0.00 s | 1.91 s | 156 / 41 | 21.5 | pass |
 | 3 | Warm | 2.03 s | 0.00 s | 1.97 s | 156 / 41 | 20.8 | pass |
+| 1 | After review fixes, idle-unloaded | 8.54 s | 5.32 s | 1.89 s | 156 / 41 | 21.6 | pass |
+| 2 | Warm | 1.69 s | 0.00 s | 1.63 s | 156 / 41 | 25.1 | pass |
+| 3 | Warm | 1.69 s | 0.00 s | 1.63 s | 156 / 41 | 25.1 | pass |
 
-The first three rows come from the first smoke run, before the script reported `eval_duration`. All six answers were `{"favored_team": "Team A", "evidence_ids": ["E1", "E2"], "summary": "Both models favor Team A."}`. macOS reported 16% free memory with the model loaded.
+The first three rows come from the first smoke run, before the script reported `eval_duration`; the last three come from the review-fix revision, with `identity_verified: true`. Ollama unloads an idle model after 5 minutes, so a first call after a pause pays the load again. All nine answers were `{"favored_team": "Team A", "evidence_ids": ["E1", "E2"], "summary": "Both models favor Team A."}`. macOS reported 16% free memory with the model loaded.
 
 Direct checks against the same server:
 
 - The schema held under an adversarial prompt ("Write a short poem… Do not use JSON" with an integer-only schema returned `{"answer": 1}`), and `message.thinking` was empty with `think: false`.
 - A 5-token budget returned `done_reason: "length"` with cut-off JSON; through the client, an 8-token budget returned `truncated`.
-- Client outcomes on the real server: missing tag `nope:1b` → `model_missing` (HTTP 404, nothing downloaded); `nope:1b` with fallback `qwen3.5:9b` → success, `used_fallback=True`, 1.74 s; closed port 11999 → `server_unavailable`; empty environment → `disabled`; endpoint `192.168.1.5` → `invalid_config`; 0.2 s timeout on an unloaded model → `timeout`.
+- Client outcomes on the real server (rechecked after the review fixes): missing tag `nope:1b` → `model_missing` (HTTP 404, nothing downloaded); `nope:1b` with fallback `qwen3.5:9b` → success, `used_fallback=True`, 1.74 s; closed port 11999 (IPv4 and `[::1]`) → `server_unavailable`; `model_details('nope:1b')` → `model_missing`; empty environment → `disabled`; endpoint `192.168.1.5` → `invalid_config`; 0.2 s timeout on an unloaded model → `timeout`.
 
 No hardware or access blocker: the 9B model fits on this 16 GB M4, but leaves little free memory while loaded. The default 60 s timeout covers the measured 23.5 s first load.
 
@@ -112,10 +115,10 @@ No hardware or access blocker: the 9B model fits on this 16 GB M4, but leaves li
 - Start / end time: about 13:15–13:45 PST, December 7 (approximate, from session file times). Includes a 7.6 GB model download (about 12 min).
 - Elapsed / human review time: about 30 min elapsed; human review pending.
 - Human interventions and corrections: Michael asked for the install and implementation; no corrections yet.
-- Changes: `marketmind_dashboard/local_llm.py` (client), `tests/test_mm_ai_001_local_llm.py` (56 tests), `scripts/local_llm_smoke.py` (real smoke), `.env.example`, README, this record, STATUS/BACKLOG/PHASE-1-5 state, DECISIONS entry.
-- Checks actually run, exit status, evidence: `python -m unittest tests.test_mm_ai_001_local_llm` (56 tests, OK); full `python -m unittest discover -s tests` (333 tests, OK, exit 0); `python scripts/check_repo.py` (PASS, exit 0); `git diff --check` (clean); the real smoke above (exit 0, twice); mutation spot checks (removing the loopback guard, truncation check, missing-model-only fallback, NaN rejection or smoke answer checks each made tests fail).
-- Independent reviewer and findings: pending.
-- Rework cycles / first-candidate accepted: pending review.
+- Changes: `marketmind_dashboard/local_llm.py` (client), `tests/test_mm_ai_001_local_llm.py` (81 tests), `scripts/local_llm_smoke.py` (real smoke), `.env.example`, README, this record, STATUS/BACKLOG/PHASE-1-5 state, DECISIONS entry.
+- Checks actually run, exit status, evidence: `python -m unittest tests.test_mm_ai_001_local_llm` (81 tests, OK, three consecutive runs); full `python -m unittest discover -s tests` (358 tests, OK, exit 0); `python scripts/check_repo.py` (PASS, exit 0); `git diff --check` (clean); the real smoke above (exit 0, three times); mutation spot checks (removing the loopback guard, truncation check, missing-model-only fallback, NaN rejection or smoke answer checks each made tests fail).
+- Independent reviewer and findings: Codex CLI 0.167.0 (read-only), round 1 on `bb2b06c`: REQUEST CHANGES, with 2 High (deadline not absolute across headers and chunk framing; fallback on loose 404 wording and acceptance of short bodies), 4 Medium (malformed endpoints raising `ValueError`; `1e999`, nesting and huge timings escaping typed failures; smoke checks that could pass a reversed summary or failed identity; redirect body read before classification) and 1 Low (missing reported model silently replaced). All seven were fixed test-first, with 25 new tests that failed before the fixes. Round 2: pending.
+- Rework cycles / first-candidate accepted: one rework cycle so far; the first candidate was not accepted.
 - Outcome: pending.
 - Cost / tokens: unknown.
 - Final commit / PR: pending.
@@ -126,4 +129,4 @@ No hardware or access blocker: the 9B model fits on this 16 GB M4, but leaves li
 - Coordinating PM and parent task/story: Michael Sainz; Phase 1.5.
 - Specialist roles / agent IDs / actual tool and model: Codex CLI 0.167.0 with the marketmind-product-manager skill, read-only scoping consultation; Claude Code (Claude Opus 5.5) implementation; a Claude web-fetch subagent read the Ollama docs.
 - Worker briefs: codex was asked for the scope boundary, client interface, configuration, fallback placement, tests and records, and risks. Its answer was adopted; the implementation adds two failure kinds it did not list (`invalid_request`, `response_too_large`) and the `/api/show` lookup after the smoke showed MLX builds omit quantization from `/api/tags`.
-- Separate reviewer, reviewed revision, findings and resolution/re-review: pending.
+- Separate reviewer, reviewed revision, findings and resolution/re-review: see the task record above.

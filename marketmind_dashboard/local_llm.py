@@ -41,6 +41,7 @@ import math
 import os
 import re
 import socket
+import threading
 import time
 from typing import Any, Callable, Mapping
 from urllib.parse import urlsplit
@@ -76,8 +77,12 @@ ENV_CONTEXT_TOKENS = "MARKETMIND_OLLAMA_CONTEXT_TOKENS"
 _TRUE = {"1", "true", "yes", "on"}
 _FALSE = {"", "0", "false", "no", "off"}
 _MODEL_TAG = re.compile(r"[A-Za-z0-9][A-Za-z0-9._\-/:]{0,199}")
-_LOOPBACK_NAMES = {"localhost": "127.0.0.1", "127.0.0.1": "127.0.0.1", "::1": "::1"}
-_MISSING_MODEL = re.compile(r"^model ['\"](?P<name>[^'\"]+)['\"] not found")
+_LOOPBACK_AUTHORITY = re.compile(
+    r"(?P<host>localhost|127\.0\.0\.1|\[::1\])(?::(?P<port>[0-9]{1,5}))?", re.IGNORECASE)
+_PINNED_HOST = {"localhost": "127.0.0.1", "127.0.0.1": "127.0.0.1", "[::1]": "::1"}
+MAX_DURATION_NS = 10**15  # about 11.6 days; anything larger is not a real timing
+MAX_TOKEN_COUNT = 10**9
+MAX_MODEL_BYTES = 10**14
 
 
 class LocalLLMConfigError(ValueError):
@@ -109,29 +114,31 @@ def _check_model_tag(value: Any, label: str) -> str:
 
 
 def parse_loopback_endpoint(endpoint: str) -> tuple[str, int]:
-    """Return the ``(host, port)`` to connect to, or raise for anything not loopback HTTP."""
+    """Return the ``(host, port)`` to connect to, or raise for anything not loopback HTTP.
+
+    The whole authority must be exactly ``localhost``, ``127.0.0.1`` or ``[::1]``
+    with an optional decimal port, so encodings, brackets and look-alike forms
+    are rejected rather than normalized.
+    """
     if not isinstance(endpoint, str) or not endpoint:
         raise LocalLLMConfigError("Ollama endpoint must be a loopback http:// URL")
-    parts = urlsplit(endpoint)
+    try:
+        parts = urlsplit(endpoint)
+    except ValueError as exc:
+        raise LocalLLMConfigError("Ollama endpoint is not a valid URL") from exc
     if parts.scheme != "http":
         raise LocalLLMConfigError("Ollama endpoint must use http:// on a loopback address")
-    if parts.username is not None or parts.password is not None or "@" in parts.netloc:
-        raise LocalLLMConfigError("Ollama endpoint must not contain credentials")
-    if parts.path not in ("", "/") or parts.query or parts.fragment or ";" in parts.netloc:
+    if parts.path not in ("", "/") or parts.query or parts.fragment:
         raise LocalLLMConfigError("Ollama endpoint must be just a scheme, loopback host and port")
-    host = (parts.hostname or "").lower()
-    if host not in _LOOPBACK_NAMES:
+    match = _LOOPBACK_AUTHORITY.fullmatch(parts.netloc)
+    if not match:
         raise LocalLLMConfigError(
-            "Ollama endpoint must be a loopback host (127.0.0.1, [::1] or localhost)")
-    try:
-        port = parts.port
-    except ValueError as exc:
-        raise LocalLLMConfigError("Ollama endpoint port must be 1-65535") from exc
-    if port is None:
-        port = DEFAULT_PORT
+            "Ollama endpoint must be a loopback host (127.0.0.1, [::1] or localhost) "
+            "with an optional port and no credentials")
+    port = int(match["port"]) if match["port"] else DEFAULT_PORT
     if not 1 <= port <= 65535:
         raise LocalLLMConfigError("Ollama endpoint port must be 1-65535")
-    pinned = _LOOPBACK_NAMES[host]
+    pinned = _PINNED_HOST[match["host"].lower()]
     if not ipaddress.ip_address(pinned).is_loopback:  # pragma: no cover - table is fixed
         raise LocalLLMConfigError("Ollama endpoint must be loopback")
     return pinned, port
@@ -314,12 +321,21 @@ Transport = Callable[[HttpRequest], HttpResponse]
 
 
 def http_transport(request: HttpRequest, *, max_bytes: int = MAX_RESPONSE_BYTES) -> HttpResponse:
-    """Send one request with :mod:`http.client`: no redirects, no proxies, one overall deadline."""
+    """Send one request with :mod:`http.client`: no redirects, no proxies, one absolute deadline.
+
+    The connect uses the time left. Once connected, a watchdog shuts the socket
+    down at the deadline, so slow headers, chunk framing or body bytes cannot
+    extend the call. A redirect is classified from its status line and headers
+    without reading its body. A body shorter than its declared length is an
+    incomplete response, never a success. (http.client also caps header lines
+    at 64 KiB and the header count at 100.)
+    """
     deadline = time.monotonic() + request.timeout
+    expired = threading.Event()
 
     def remaining() -> float:
         left = deadline - time.monotonic()
-        if left <= 0:
+        if left <= 0 or expired.is_set():
             raise TransportTimeout(f"no complete response within {request.timeout:g} s")
         return left
 
@@ -327,16 +343,34 @@ def http_transport(request: HttpRequest, *, max_bytes: int = MAX_RESPONSE_BYTES)
     headers = {"Accept": "application/json", "User-Agent": "MarketMind/0.1 local-llm"}
     if request.body is not None:
         headers["Content-Type"] = "application/json"
+    watchdog: threading.Timer | None = None
     try:
-        connection.request(request.method, request.path, body=request.body, headers=headers)
+        connection.timeout = remaining()
+        connection.connect()
         # getresponse() may hand the socket to the response and clear connection.sock,
-        # so keep our own reference for per-read deadline updates.
+        # so keep our own reference for the watchdog and per-read timeouts.
         sock = connection.sock
+
+        def expire() -> None:
+            expired.set()
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+        watchdog = threading.Timer(remaining(), expire)
+        watchdog.daemon = True
+        watchdog.start()
+        connection.request(request.method, request.path, body=request.body, headers=headers)
         sock.settimeout(remaining())
         response = connection.getresponse()
+        response_headers = {k: v for k, v in response.getheaders()}
+        if 300 <= response.status < 400:
+            return HttpResponse(status=response.status, body=b"", headers=response_headers)
         declared = response.getheader("Content-Length")
-        if declared and declared.isdigit() and int(declared) > max_bytes:
-            raise ResponseTooLarge(f"response declares {declared} bytes")
+        expected = int(declared) if declared and declared.isdigit() else None
+        if expected is not None and expected > max_bytes:
+            raise ResponseTooLarge(f"response declares {expected} bytes")
         chunks: list[bytes] = []
         size = 0
         while True:
@@ -349,15 +383,24 @@ def http_transport(request: HttpRequest, *, max_bytes: int = MAX_RESPONSE_BYTES)
                 raise ResponseTooLarge(f"response exceeds {max_bytes} bytes")
             chunks.append(chunk)
         remaining()
-        return HttpResponse(status=response.status, body=b"".join(chunks),
-                            headers={k: v for k, v in response.getheaders()})
+        if expected is not None and size != expected:
+            raise TransportUnavailable(f"incomplete response: {size} of {expected} bytes")
+        return HttpResponse(status=response.status, body=b"".join(chunks), headers=response_headers)
     except (TransportTimeout, ResponseTooLarge):
+        raise
+    except TransportUnavailable:
+        if expired.is_set():
+            raise TransportTimeout(f"no complete response within {request.timeout:g} s") from None
         raise
     except (socket.timeout, TimeoutError) as exc:
         raise TransportTimeout(f"no complete response within {request.timeout:g} s") from exc
     except (OSError, http.client.HTTPException) as exc:
+        if expired.is_set():
+            raise TransportTimeout(f"no complete response within {request.timeout:g} s") from exc
         raise TransportUnavailable(str(exc) or type(exc).__name__) from exc
     finally:
+        if watchdog is not None:
+            watchdog.cancel()
         connection.close()
 
 
@@ -370,13 +413,14 @@ def _short(text: Any) -> str:
 
 
 def _seconds(nanoseconds: Any) -> float | None:
-    if isinstance(nanoseconds, int) and not isinstance(nanoseconds, bool) and nanoseconds >= 0:
+    if (isinstance(nanoseconds, int) and not isinstance(nanoseconds, bool)
+            and 0 <= nanoseconds <= MAX_DURATION_NS):
         return nanoseconds / 1e9
     return None
 
 
-def _count(value: Any) -> int | None:
-    if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+def _count(value: Any, limit: int = MAX_TOKEN_COUNT) -> int | None:
+    if isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= limit:
         return value
     return None
 
@@ -385,8 +429,27 @@ def _reject_constant(token: str):
     raise ValueError(f"non-standard JSON constant {token}")
 
 
+def _finite_float(token: str) -> float:
+    value = float(token)
+    if not math.isfinite(value):
+        raise ValueError(f"non-finite JSON number {token[:20]}")
+    return value
+
+
 def _strict_loads(data: bytes | str) -> Any:
-    return json.loads(data, parse_constant=_reject_constant)
+    """Standard JSON only: no NaN/Infinity, no overflowing floats, bounded nesting."""
+    try:
+        return json.loads(data, parse_constant=_reject_constant, parse_float=_finite_float)
+    except RecursionError as exc:
+        raise ValueError("JSON nesting too deep") from exc
+
+
+def _is_missing_model_error(error: str, tag: str | None) -> bool:
+    """Ollama's exact "not installed" wording for ``tag`` (0.40.21 form, and the older form)."""
+    if not tag:
+        return False
+    return error in (f"model '{tag}' not found",
+                     f'model "{tag}" not found, try pulling it first')
 
 
 class _Failed(Exception):
@@ -503,7 +566,7 @@ class OllamaClient:
 
             modified = entry.get("modified_at")
             models.append(InstalledModel(
-                name=name, digest=digest, size_bytes=_count(entry.get("size")),
+                name=name, digest=digest, size_bytes=_count(entry.get("size"), MAX_MODEL_BYTES),
                 parameter_size=detail("parameter_size"), quantization=detail("quantization_level"),
                 format=detail("format"), family=detail("family"),
                 modified_at=modified if isinstance(modified, str) else None))
@@ -519,7 +582,7 @@ class OllamaClient:
         except LocalLLMConfigError as exc:
             return GenerationFailure(FailureKind.INVALID_REQUEST, str(exc))
         try:
-            payload = self._request_json("POST", "/api/show", json.dumps({"model": name}).encode())
+            payload = self._request_json("POST", "/api/show", json.dumps({"model": name}).encode(), name)
         except _Failed as failed:
             f = failed.failure
             return GenerationFailure(f.kind, f.message, requested_model=name, status=f.status)
@@ -534,7 +597,7 @@ class OllamaClient:
         context = None
         for key, value in info.items():
             if isinstance(key, str) and key.endswith(".context_length"):
-                context = _count(value)
+                context = _count(value, MAX_TOKEN_COUNT)
                 break
         capabilities = payload.get("capabilities")
         values = thinking.get("values")
@@ -620,7 +683,7 @@ class OllamaClient:
                 "Start it explicitly with `ollama serve`.")) from exc
 
     @staticmethod
-    def _status_failure(response: HttpResponse) -> GenerationFailure | None:
+    def _status_failure(response: HttpResponse, tag: str | None = None) -> GenerationFailure | None:
         status = response.status
         if 300 <= status < 400:
             return GenerationFailure(FailureKind.REDIRECT,
@@ -635,15 +698,16 @@ class OllamaClient:
                 error = payload["error"]
         except (UnicodeError, ValueError):
             pass
-        if status == 404 and error and _MISSING_MODEL.match(error):
+        if status == 404 and error and _is_missing_model_error(error, tag):
             return GenerationFailure(FailureKind.MODEL_MISSING, _short(error), status=status)
         detail = f": {_short(error)}" if error else ""
         return GenerationFailure(FailureKind.HTTP_ERROR, f"Ollama answered HTTP {status}{detail}",
                                  status=status)
 
-    def _request_json(self, method: str, path: str, body: bytes | None) -> dict[str, Any]:
+    def _request_json(self, method: str, path: str, body: bytes | None,
+                      tag: str | None = None) -> dict[str, Any]:
         response = self._send(method, path, body)
-        failure = self._status_failure(response)
+        failure = self._status_failure(response, tag)
         if failure:
             raise _Failed(failure)
         try:
@@ -682,7 +746,7 @@ class OllamaClient:
         except _Failed as failed:
             f = failed.failure
             return fail(f.kind, f.message, f.status)
-        failure = self._status_failure(response)
+        failure = self._status_failure(response, tag)
         if failure:
             return fail(failure.kind, failure.message, failure.status)
 
@@ -711,10 +775,12 @@ class OllamaClient:
             return fail(FailureKind.INVALID_JSON, "Model output was not a JSON object")
 
         reported = payload.get("model")
+        if not isinstance(reported, str) or not reported:
+            return fail(FailureKind.INVALID_RESPONSE, "Ollama /api/chat did not report its model")
         return GenerationResult(
             data=data,
             requested_model=tag,
-            model=reported if isinstance(reported, str) and reported else tag,
+            model=reported,
             used_fallback=used_fallback,
             latency_seconds=self._clock() - started,
             prompt_tokens=_count(payload.get("prompt_eval_count")),

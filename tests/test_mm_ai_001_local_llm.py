@@ -180,6 +180,15 @@ class ConfigTest(unittest.TestCase):
             "http://127.0.0.1:port",
             "127.0.0.1:11434",
             "",
+            "http://[::1",
+            "http://[::1]suffix:11434",
+            "http://localhost:",
+            "http://127.0.0.1\uff1a11434",
+            "http://127.0.0.1:11434:1",
+            "http://[0:0:0:0:0:0:0:1]:11434",
+            "http://127.1:11434",
+            "http://localhost.:11434",
+            "http://%6cocalhost:11434",
         ]:
             with self.subTest(endpoint=endpoint), self.assertRaises(LocalLLMConfigError):
                 LocalLLMConfig(endpoint=endpoint)
@@ -212,6 +221,13 @@ class StartupIndependenceTest(unittest.TestCase):
         self.assertIn("loopback", outcome.message)
         self.assertEqual(client.version().kind, FailureKind.INVALID_CONFIG)
         self.assertEqual(transport.requests, [])
+
+    def test_malformed_endpoint_in_environment_is_a_typed_failure(self):
+        for endpoint in ("http://[::1", "http://127.0.0.1\uff1a11434"):
+            with self.subTest(endpoint=endpoint):
+                client = OllamaClient.from_env({"MARKETMIND_LLM_ENABLED": "1",
+                                                "MARKETMIND_OLLAMA_ENDPOINT": endpoint})
+                self.assertEqual(client.generate("hi", SCHEMA).kind, FailureKind.INVALID_CONFIG)
 
     def test_importing_the_module_opens_no_connection(self):
         import importlib
@@ -310,10 +326,48 @@ class GenerateFailureTest(unittest.TestCase):
         self.assertEqual(len(transport.requests), 1)
 
     def test_other_404_is_not_called_missing_model(self):
-        outcome, _ = self.generate(ok(b'{"error": "page not found"}', status=404))
-        self.assertEqual(outcome.kind, FailureKind.HTTP_ERROR)
-        outcome, _ = self.generate(ok(b"<html>404</html>", status=404))
-        self.assertEqual(outcome.kind, FailureKind.HTTP_ERROR)
+        for body in (b'{"error": "page not found"}', b"<html>404</html>",
+                     missing_model_body("other:1b"),
+                     json.dumps({"error": "model 'qwen3.5:9b' not found; also the disk is full"}).encode()):
+            with self.subTest(body=body):
+                outcome, transport = self.generate(ok(body, status=404),
+                                                   config=enabled(fallback_model="qwen3.5:4b"))
+                self.assertEqual(outcome.kind, FailureKind.HTTP_ERROR)
+                self.assertEqual(len(transport.requests), 1)
+
+    def test_older_missing_model_wording_is_recognised(self):
+        body = json.dumps({"error": 'model "qwen3.5:9b" not found, try pulling it first'}).encode()
+        outcome, _ = self.generate(ok(body, status=404))
+        self.assertEqual(outcome.kind, FailureKind.MODEL_MISSING)
+
+    def test_missing_reported_model_is_invalid(self):
+        for model in (None, "", 5):
+            with self.subTest(model=model):
+                payload = json.loads(chat_body())
+                if model is None:
+                    del payload["model"]
+                else:
+                    payload["model"] = model
+                outcome, _ = self.generate(ok(json.dumps(payload).encode()))
+                self.assertEqual(outcome.kind, FailureKind.INVALID_RESPONSE)
+
+    def test_non_finite_and_hostile_json_are_typed_failures(self):
+        for content in ('{"a": 1e999}', '{"a": -1e999}', "[" * 100_000 + "]" * 100_000,
+                        '{"a": ' + "1" * 5000 + "}"):
+            with self.subTest(content=content[:20]):
+                outcome, _ = self.generate(ok(chat_body(content)))
+                self.assertEqual(outcome.kind, FailureKind.INVALID_JSON)
+        outcome, _ = self.generate(ok(b"[" * 100_000))
+        self.assertEqual(outcome.kind, FailureKind.INVALID_RESPONSE)
+
+    def test_absurd_timing_metadata_is_dropped_not_fatal(self):
+        outcome, _ = self.generate(ok(chat_body(total_duration=10**400, load_duration=-5,
+                                                eval_duration=True, eval_count=10**400)))
+        self.assertTrue(outcome.ok, outcome)
+        self.assertIsNone(outcome.server_total_seconds)
+        self.assertIsNone(outcome.load_seconds)
+        self.assertIsNone(outcome.eval_seconds)
+        self.assertIsNone(outcome.output_tokens)
 
     def test_server_unavailable(self):
         outcome, _ = self.generate(TransportUnavailable("Connection refused"))
@@ -534,6 +588,13 @@ class _Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
+    def handle(self):
+        # The client closes early on purpose in several cases; keep the server quiet.
+        try:
+            super().handle()
+        except (ConnectionResetError, BrokenPipeError):
+            pass
+
     def _reply(self):
         type(self).hits.append(self.path)
         length = int(self.headers.get("Content-Length") or 0)
@@ -557,6 +618,56 @@ class _Handler(BaseHTTPRequestHandler):
                     self.wfile.write(bytes([byte]))
                     self.wfile.flush()
                     time.sleep(0.1)
+            except (BrokenPipeError, ConnectionResetError):
+                return
+        elif self.behaviour == "redirect-stalled":
+            self.send_response(302)
+            self.send_header("Location", "http://evil.example/")
+            self.send_header("Content-Length", str(local_llm.MAX_RESPONSE_BYTES * 4))
+            self.end_headers()
+            try:
+                self.wfile.write(b"x" * 10)
+                self.wfile.flush()
+                time.sleep(3)
+            except (BrokenPipeError, ConnectionResetError):
+                return
+        elif self.behaviour == "slow-headers":
+            try:
+                self.wfile.write(b"HTTP/1.1 200 OK\r\n")
+                for index in range(40):
+                    self.wfile.write(f"X-Pad-{index}: y\r\n".encode())
+                    self.wfile.flush()
+                    time.sleep(0.1)
+            except (BrokenPipeError, ConnectionResetError):
+                return
+        elif self.behaviour == "short-body":
+            body = chat_body()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body) + 500))
+            self.end_headers()
+            self.wfile.write(body)
+            self.close_connection = True
+        elif self.behaviour in ("chunked", "chunked-drip", "chunked-huge"):
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            try:
+                if self.behaviour == "chunked":
+                    body = chat_body()
+                    for start in range(0, len(body), 50):
+                        part = body[start:start + 50]
+                        self.wfile.write(b"%x\r\n%s\r\n" % (len(part), part))
+                elif self.behaviour == "chunked-drip":
+                    for _ in range(40):
+                        self.wfile.write(b"1\r\n \r\n")
+                        self.wfile.flush()
+                        time.sleep(0.1)
+                else:
+                    chunk = b"x" * 65536
+                    for _ in range(local_llm.MAX_RESPONSE_BYTES // len(chunk) + 2):
+                        self.wfile.write(b"%x\r\n%s\r\n" % (len(chunk), chunk))
+                self.wfile.write(b"0\r\n\r\n")
             except (BrokenPipeError, ConnectionResetError):
                 return
         elif self.behaviour == "huge":
@@ -589,8 +700,12 @@ class _Handler(BaseHTTPRequestHandler):
 
 
 class RealTransportTest(unittest.TestCase):
+    protocol = "HTTP/1.0"
+
     def setUp(self):
         _Handler.hits = []
+        _Handler.protocol_version = self.protocol
+        self.addCleanup(setattr, _Handler, "protocol_version", "HTTP/1.0")
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
         self.server.daemon_threads = True
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
@@ -640,6 +755,26 @@ class RealTransportTest(unittest.TestCase):
                 outcome = self.client(behaviour).generate("p", SCHEMA)
                 self.assertEqual(outcome.kind, FailureKind.RESPONSE_TOO_LARGE)
 
+    def test_redirect_is_classified_without_reading_its_body(self):
+        started = time.monotonic()
+        outcome = self.client("redirect-stalled", timeout=2.0).generate("p", SCHEMA)
+        self.assertEqual(outcome.kind, FailureKind.REDIRECT)
+        self.assertLess(time.monotonic() - started, 1.0)
+
+    def test_slow_headers_hit_the_overall_deadline(self):
+        started = time.monotonic()
+        outcome = self.client("slow-headers", timeout=1.0).generate("p", SCHEMA)
+        self.assertEqual(outcome.kind, FailureKind.TIMEOUT)
+        self.assertLess(time.monotonic() - started, 1.8)
+
+    def test_body_shorter_than_declared_is_not_accepted(self):
+        client = OllamaClient(enabled(endpoint=f"http://127.0.0.1:{self.port}", timeout_seconds=5,
+                                      fallback_model="qwen3.5:4b"))
+        _Handler.behaviour = "short-body"
+        result = client.generate("p", SCHEMA)
+        self.assertEqual(result.kind, FailureKind.SERVER_UNAVAILABLE)
+        self.assertEqual(_Handler.hits, ["/api/chat"])
+
     def test_closed_port_is_server_unavailable(self):
         probe = socket.socket()
         probe.bind(("127.0.0.1", 0))
@@ -647,6 +782,27 @@ class RealTransportTest(unittest.TestCase):
         probe.close()
         client = OllamaClient(enabled(endpoint=f"http://127.0.0.1:{port}", timeout_seconds=2))
         self.assertEqual(client.generate("p", SCHEMA).kind, FailureKind.SERVER_UNAVAILABLE)
+
+
+class RealTransportHttp11Test(RealTransportTest):
+    """The same cases on HTTP/1.1 keep-alive, plus chunked transfer encoding."""
+
+    protocol = "HTTP/1.1"
+
+    def test_chunked_success(self):
+        outcome = self.client("chunked").generate("p", SCHEMA)
+        self.assertTrue(outcome.ok, outcome)
+        self.assertEqual(outcome.data, {"favored_team": "Team A"})
+
+    def test_chunked_drip_hits_the_overall_deadline(self):
+        started = time.monotonic()
+        outcome = self.client("chunked-drip", timeout=1.0).generate("p", SCHEMA)
+        self.assertEqual(outcome.kind, FailureKind.TIMEOUT)
+        self.assertLess(time.monotonic() - started, 1.8)
+
+    def test_chunked_size_is_capped(self):
+        outcome = self.client("chunked-huge").generate("p", SCHEMA)
+        self.assertEqual(outcome.kind, FailureKind.RESPONSE_TOO_LARGE)
 
 
 class SmokeScriptTest(unittest.TestCase):
@@ -678,6 +834,29 @@ class SmokeScriptTest(unittest.TestCase):
         checks = self.smoke.check_answer(self.good(summary="Team A wins by 12 points."))
         self.assertEqual(checks["unsupported_numbers"], ["12"])
         self.assertFalse(checks["passed"])
+
+    def test_reversed_claim_with_allowed_numbers_fails(self):
+        checks = self.smoke.check_answer(self.good(summary="Both models favor Team B, at 62% and 58%."))
+        self.assertFalse(checks["passed"])
+
+    def test_malformed_evidence_ids_do_not_crash(self):
+        for ids in ([{"id": "E1"}, "E2"], "E1", [["E1"]], ["E1", "E1", "E2", "E2"], []):
+            with self.subTest(ids=ids):
+                self.assertFalse(self.smoke.check_answer(self.good(evidence_ids=ids))["passed"])
+
+    def test_overlong_summary_fails(self):
+        self.assertFalse(self.smoke.check_answer(self.good(summary="Team A " * 60))["passed"])
+
+    def test_identity_must_be_verified(self):
+        from marketmind_dashboard.local_llm import InstalledModel, ModelDetails
+        installed = InstalledModel("qwen3.5:9b", "d" * 64, 1, None, None, "safetensors", None, None)
+        details = ModelDetails("qwen3.5:9b", "qwen3_5", "9.7B", "nvfp4", "safetensors", "mlx",
+                               262144, ("completion",), (False, True))
+        failure = GenerationFailure(FailureKind.SERVER_UNAVAILABLE, "down")
+        self.assertTrue(self.smoke.identity_verified("0.40.21", installed, details))
+        self.assertFalse(self.smoke.identity_verified(failure, installed, details))
+        self.assertFalse(self.smoke.identity_verified("0.40.21", failure, details))
+        self.assertFalse(self.smoke.identity_verified("0.40.21", installed, failure))
 
     def test_extra_keys_fail(self):
         self.assertFalse(self.smoke.check_answer(self.good(confidence="high"))["passed"])

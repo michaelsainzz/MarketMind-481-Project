@@ -31,8 +31,10 @@ from marketmind_dashboard.local_llm import (  # noqa: E402
     DEFAULT_ENDPOINT,
     DEFAULT_MODEL,
     GenerationFailure,
+    InstalledModel,
     LocalLLMConfig,
     LocalLLMConfigError,
+    ModelDetails,
     OllamaClient,
 )
 
@@ -72,21 +74,39 @@ EVIDENCE_NUMBERS = {"62", "58", "41", "0.62", "0.58", "0.41"}
 
 
 def check_answer(data: dict) -> dict:
-    """Deterministic checks of the synthetic answer; numbers outside the evidence are flagged."""
+    """Deterministic checks of the synthetic answer.
+
+    These confirm the structured fields and that the summary names the right
+    team, does not name the other one, and repeats no number absent from the
+    evidence. They are a smoke test of this one prompt, not proof that free
+    text is faithful; MM-AI-003 owns claim-level validation.
+    """
     ids = data.get("evidence_ids")
     summary = data.get("summary")
-    numbers = re.findall(r"\d+(?:\.\d+)?", summary) if isinstance(summary, str) else []
+    ids_ok = (isinstance(ids, list) and 1 <= len(ids) <= 3
+              and all(isinstance(item, str) for item in ids) and len(set(ids)) == len(ids))
+    text_ok = isinstance(summary, str) and 0 < len(summary) <= 240
+    numbers = re.findall(r"\d+(?:\.\d+)?", summary) if text_ok else []
     checks = {
         "keys_exact": set(data) == set(SCHEMA["required"]),
         "favored_team_correct": data.get("favored_team") == "Team A",
-        "cites_both_model_items": isinstance(ids, list) and {"E1", "E2"} <= set(ids),
-        "only_known_ids": isinstance(ids, list) and set(ids) <= {"E1", "E2", "E3"},
-        "summary_is_text": isinstance(summary, str) and 0 < len(summary) <= 240,
+        "evidence_ids_well_formed": ids_ok,
+        "cites_both_model_items": ids_ok and {"E1", "E2"} <= set(ids),
+        "only_known_ids": ids_ok and set(ids) <= {"E1", "E2", "E3"},
+        "summary_is_text": text_ok,
+        "summary_names_favored_team_only": text_ok and "Team A" in summary and "Team B" not in summary,
         "unsupported_numbers": sorted(set(numbers) - EVIDENCE_NUMBERS),
     }
     checks["passed"] = all(v for k, v in checks.items() if k != "unsupported_numbers") \
         and not checks["unsupported_numbers"]
     return checks
+
+
+def identity_verified(version, installed, details) -> bool:
+    """True only when the server version, installed digest and model details were all read."""
+    return (isinstance(version, str) and bool(version)
+            and isinstance(installed, InstalledModel) and bool(installed.digest)
+            and isinstance(details, ModelDetails))
 
 
 def _sysctl(name: str) -> str | None:
@@ -182,7 +202,9 @@ def main(argv: list[str] | None = None) -> int:
             "data": outcome.data, "checks": check_answer(outcome.data),
         })
     report["runs"] = runs
-    report["passed"] = bool(runs) and all(r.get("ok") and r["checks"]["passed"] for r in runs)
+    report["answers_passed"] = bool(runs) and all(r.get("ok") and r["checks"]["passed"] for r in runs)
+    report["identity_verified"] = identity_verified(version, identity, details)
+    report["passed"] = report["answers_passed"] and report["identity_verified"]
     print(json.dumps(report, indent=2))
     return 0 if report["passed"] else 1
 
