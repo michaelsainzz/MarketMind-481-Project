@@ -4,6 +4,8 @@
     python -m marketmind_dashboard.cli snapshot --replay   # log the saved Dec 1 replay
     python -m marketmind_dashboard.cli evaluate            # score logged games vs NBA finals
     python -m marketmind_dashboard.cli paper --edge 0.05   # simulated paper trades
+    python -m marketmind_dashboard.cli snapshot --replay --context-dir data/private/game-context
+    python -m marketmind_dashboard.cli context --game 0022600319 --mode replay --schedule-file F
 
 All network reads are public, read-only GETs. ``--schedule-file`` takes a saved
 JSON object ``{"source_url": ..., "observed_at": ..., "payload": <schedule>}``
@@ -20,7 +22,7 @@ from pathlib import Path
 import sys
 from typing import Sequence
 
-from . import evaluation, experimental, live, paper, replay
+from . import evaluation, experimental, game_context, live, paper, replay
 from .models import DataError
 from .nba import fetch_schedule, load_saved_schedule
 
@@ -36,8 +38,10 @@ def _snapshot(args: argparse.Namespace) -> int:
     started_at = datetime.now(timezone.utc)
     frozen, frozen_reason = experimental.configured_model()
     pilots: dict[str, experimental.ExperimentalForecast] = {}
+    pilot_issues: dict[str, str] = {}
+    decision_time = None
     if args.replay:
-        matchup, schedule = replay.load_replay_with_history(
+        matchup, schedule, (decision_time, _) = replay.load_replay_bundle(
             replay.DEFAULT_SNAPSHOT, history_path=replay.DEFAULT_HISTORY)
         matchups, mode, notes = [matchup], "replay", {}
         if matchup.forecast_issue:
@@ -50,11 +54,13 @@ def _snapshot(args: argparse.Namespace) -> int:
                 pilots[matchup.game.game_id] = result
             elif issue:
                 game_id = matchup.game.game_id
+                pilot_issues[game_id] = issue
                 notes[game_id] = "; ".join(filter(None, (notes.get(game_id), f"experimental: {issue}")))
     else:
         slate = live.load_live_slate(schedule_loader=fetch_schedule, experimental_model=frozen)
         matchups, mode, notes = list(slate.matchups), "live", dict(slate.errors)
         pilots = dict(slate.experimental)
+        pilot_issues = dict(slate.experimental_issues)
         for game_id, issue in slate.experimental_issues.items():
             notes[game_id] = "; ".join(filter(None, (notes.get(game_id), f"experimental {issue}")))
     # Recorded after every read, so logged_at bounds all observation times.
@@ -80,6 +86,59 @@ def _snapshot(args: argparse.Namespace) -> int:
                   f"({row.experimental_model_version}, freeze {row.experimental_freeze_id[:16]})")
         if row.game_id in notes:
             print(f"    note: {notes[row.game_id]}")
+    if args.context_dir is not None:
+        _save_contexts(args.context_dir, matchups, mode=mode, recorded_at=logged_at, pilots=pilots,
+                       pilot_issues=pilot_issues, frozen=frozen, decision_time=decision_time)
+    return 0
+
+
+def _save_contexts(root: Path, matchups, *, mode, recorded_at, pilots, pilot_issues, frozen,
+                   decision_time) -> None:
+    """Save each eligible game's pregame evidence envelope (MM-AI-002)."""
+    for matchup in matchups:
+        game = matchup.game
+        try:
+            record = game_context.build_pregame(
+                matchup, mode=mode, recorded_at=recorded_at, experimental=pilots.get(game.game_id),
+                experimental_issue=pilot_issues.get(game.game_id), frozen=frozen,
+                decision_time=decision_time)
+            path = game_context.save_snapshot(
+                root, record, now=datetime.now(timezone.utc) if mode == "live" else None)
+        except game_context.ContextError as exc:
+            print(f"  {game.game_id}: game context not saved ({exc})")
+            continue
+        print(f"Saved game context {record.sha256[:16]} for {game.game_id} to {path}")
+
+
+def _context(args: argparse.Namespace) -> int:
+    records, skipped = game_context.saved_snapshots(args.context_dir, args.game, args.mode)
+    record = game_context.select_snapshot(records, game_id=args.game, mode=args.mode)
+    if skipped:
+        print(f"Skipped {skipped} unreadable or mismatched snapshot file(s)")
+    if record is None:
+        raise DataError(f"no valid saved game context for {args.game} ({args.mode}) in {args.context_dir}")
+    envelope = record.envelope
+    game = envelope["game"]
+    print(f"Game context {record.sha256} ({envelope['provenance']}, recorded {envelope['recorded_at']})")
+    print(f"  {game['game_id']} {game['away']['code']}@{game['home']['code']} tipoff {game['tipoff']}")
+    for item in envelope["forecasts"]:
+        print(f"  {item['label']}: {game['home']['code']} {item['home_win_probability']} "
+              f"at cutoff {item['cutoff']} ({item['model_version']})")
+    for quote in envelope["quotes"]:
+        print(f"  {quote['team']} YES ask {quote['ask_cents']}c ({quote['label']})")
+    for item in envelope["missing"]:
+        print(f"  missing {item['field']}: {item['reason']}")
+    if args.schedule_file is None and not args.resolve:
+        return 0
+    schedule = load_saved_schedule(args.schedule_file) if args.schedule_file else fetch_schedule()
+    final, reason = game_context.resolve_final(record, schedule.games)
+    if final is None:
+        print(f"No final recap evidence: {reason}")
+        return 0
+    path = game_context.save_final(args.context_dir, final)
+    result = final.envelope["final"]
+    print(f"Final: {game['away']['code']} {result['away_score']} - {game['home']['code']} "
+          f"{result['home_score']} (winner {result['winner']}); saved to {path}")
     return 0
 
 
@@ -139,7 +198,17 @@ def build_parser() -> argparse.ArgumentParser:
 
     snap = commands.add_parser("snapshot", help="log the current slate's pregame observations")
     snap.add_argument("--replay", action="store_true", help="log the saved Dec 1 replay instead")
+    snap.add_argument("--context-dir", type=Path,
+                      help=f"also save each game's pregame evidence here (e.g. {game_context.DEFAULT_CONTEXT_DIR})")
     snap.set_defaults(handler=_snapshot)
+
+    context = commands.add_parser("context", help="show a saved game context and resolve its final")
+    context.add_argument("--game", required=True, help="official NBA game ID")
+    context.add_argument("--mode", choices=evaluation.MODES, default="live")
+    context.add_argument("--context-dir", type=Path, default=game_context.DEFAULT_CONTEXT_DIR)
+    context.add_argument("--schedule-file", type=Path, help="saved schedule JSON holding the final")
+    context.add_argument("--resolve", action="store_true", help="fetch the NBA schedule to resolve the final")
+    context.set_defaults(handler=_context)
 
     for name, handler, help_text in (
         ("evaluate", _evaluate, "score logged observations against NBA finals"),
