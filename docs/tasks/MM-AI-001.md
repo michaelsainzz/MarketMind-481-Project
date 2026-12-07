@@ -4,7 +4,7 @@
 
 | Owner | Priority | State | Rough effort | Dependencies |
 | --- | --- | --- | --- | --- |
-| Michael Sainz | P0 | Ready | 30–45 min | Python 3.11+ |
+| Michael Sainz | P0 | In review | 30–45 min | Python 3.11+ |
 
 ## Codex assignment
 
@@ -14,6 +14,116 @@ Install Ollama on the development machine, configure Qwen 3.5 9B and implement a
 
 Exercise success, missing model, unavailable server, timeout, malformed JSON, redirects and non-loopback hosts using a fake transport. Document manual setup, exact installed tag and a real local smoke result with latency and hardware. Record any hardware or access blocker. Allow a configured local model fallback and keep startup independent of Ollama.
 
-## Handoff evidence
+## Manual setup (macOS, Apple silicon)
 
-Use the [task template](../TASK_TEMPLATE.md) to record the implementation branch and commits, commands and results, a reproducible example, limitations, and the separate review. Record actual time separately from the planning estimate. Implementation and verification are pending.
+MarketMind never installs, starts or downloads anything for the model. These are one-time developer steps.
+
+```sh
+brew install ollama            # Homebrew formula: CLI only, no login service or auto-updating app
+ollama serve                   # in its own terminal; listens on 127.0.0.1:11434 only
+ollama pull qwen3.5:9b         # about 7.6 GB on Apple silicon (see "Installed model")
+python scripts/local_llm_smoke.py --runs 3
+```
+
+`ollama serve` runs only while that terminal is open. To run it at login instead, `brew services start ollama` is available, but this project does not require or configure it. Ollama requires macOS 14 or newer ([macOS docs](https://docs.ollama.com/macos)). On other platforms follow Ollama's own installer; the client and smoke script are platform-independent.
+
+The client is off by default. Settings are environment variables (blank means default; see `.env.example`):
+
+| Variable | Default | Rule |
+| --- | --- | --- |
+| `MARKETMIND_LLM_ENABLED` | `false` | `true/false`, `1/0`, `yes/no`, `on/off` |
+| `MARKETMIND_OLLAMA_ENDPOINT` | `http://127.0.0.1:11434` | `http://` on `127.0.0.1`, `[::1]` or `localhost` (pinned to 127.0.0.1); no credentials, path, query or fragment |
+| `MARKETMIND_OLLAMA_MODEL` | `qwen3.5:9b` | Ollama tag |
+| `MARKETMIND_OLLAMA_FALLBACK_MODEL` | none | Installed tag tried only if the primary is not installed |
+| `MARKETMIND_OLLAMA_TIMEOUT_SECONDS` | `60` | 0.1–300, one overall deadline per request |
+| `MARKETMIND_OLLAMA_MAX_OUTPUT_TOKENS` | `512` | 1–4096 (`num_predict`) |
+| `MARKETMIND_OLLAMA_CONTEXT_TOKENS` | `4096` | 512–32768 (`num_ctx`) |
+
+## Client handoff for MM-AI-003
+
+`marketmind_dashboard/local_llm.py`, standard library only:
+
+```python
+from marketmind_dashboard.local_llm import OllamaClient
+
+client = OllamaClient.from_env()          # never raises; makes no request
+outcome = client.generate(prompt, response_schema, system=rules)
+if outcome.ok:
+    outcome.data                          # dict parsed from the model's JSON
+else:
+    outcome.kind, outcome.message         # FailureKind and a short, safe reason
+```
+
+- `generate` sends one non-streaming `POST /api/chat` with the schema as `format`, `think: false`, temperature 0, seed 481, the token budget and context size. `response_schema` must be a JSON object schema of at most 16 KiB; prompt plus system text at most 32,000 characters.
+- `GenerationResult` carries `data`, `requested_model`, the server-reported `model`, `used_fallback`, wall `latency_seconds`, and Ollama's `prompt_tokens`, `output_tokens`, `load_seconds`, `eval_seconds`, `server_total_seconds` and `output_tokens_per_second`.
+- `GenerationFailure.kind` is one of `disabled`, `invalid_config`, `invalid_request`, `server_unavailable`, `timeout`, `redirect`, `model_missing`, `http_error`, `response_too_large`, `invalid_response`, `invalid_json`, `truncated`. Server, network and model problems never raise.
+- `model=` selects a tag explicitly and skips the fallback; `allow_fallback=False` turns it off for a call. The fallback is tried only after the server answers that the primary is not installed (HTTP 404 `model '…' not found`), so one action never spends two inferences. A timeout, server error or bad output is returned as is.
+- Identity for cache keys and records: `version()` (`GET /api/version`), `installed_models()` / `find_installed_model(tag)` (`GET /api/tags`, includes the digest) and `model_details(tag)` (`POST /api/show`: family, parameter size, quantization, format, runner, context length, capabilities, whether `think: false` is accepted). MLX builds leave quantization blank in `/api/tags`, so use `model_details` for it.
+- The transport uses `http.client` directly: no redirects are followed (any 3xx is `redirect`), environment proxies are never consulted, the deadline covers connect, wait and the whole body, and bodies over 1 MiB are refused.
+- Not done here (MM-AI-003): checking `data` against the schema, evidence IDs and numbers, and the deterministic fallback text. Ollama's grammar constrains the output, but the client still treats it as untrusted.
+
+## Installed model
+
+| Item | Value |
+| --- | --- |
+| Tag | `qwen3.5:9b` |
+| Digest | `d63f830f28d515fefea546f213fca7a75e9dd5176ef51a6deabc952d1c99a911` |
+| Build | MLX runner, safetensors, `nvfp4` quantization, 9.7B parameters (9,652,759,424), family `qwen3_5`, 262,144-token context |
+| Size on disk | 7,639,229,431 bytes |
+| Capabilities | completion, vision, tools, thinking; `think` values `[false, true]`, default `true` |
+| Ollama | 0.40.21 (Homebrew formula; deps `mlx` 0.32.5, `mlx-c` 0.8.0_1) |
+| Machine | Apple M4, 10 cores, 16 GB, macOS 27.2.1; Python 3.11.4 |
+
+On Apple silicon, Ollama 0.40.21 resolved the plain `qwen3.5:9b` tag to its MLX NVFP4 build. The ollama.com tags page listed `qwen3.5:9b` as digest `fdf5fd4cd409…` with GGUF-style variants (`9b-q4_K_M`, 6.6 GB), so the installed digest differs from the web listing. Record the digest above, not the web listing, as this machine's model identity.
+
+## Real local smoke
+
+`python scripts/local_llm_smoke.py --runs 3` (smoke `mm-ai-001-smoke-v1`, December 7, 2026). The synthetic prompt uses fictional Team A / Team B evidence items E1–E3. Each run checks the favored team, that both model items are cited, that only known IDs appear, exact keys, and that the summary adds no number absent from the evidence.
+
+| Run | Condition | Wall latency | Model load | Generation | Prompt / output tokens | Output tok/s | Checks |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | First load after download | 23.52 s | 17.94 s | — | 156 / 41 | — | pass |
+| 2 | Warm | 2.02 s | 0.01 s | — | 156 / 41 | — | pass |
+| 3 | Warm | 1.79 s | 0.00 s | — | 156 / 41 | — | pass |
+| 1 | Unloaded, files cached | 6.49 s | 4.01 s | 1.78 s | 156 / 41 | 23.0 | pass |
+| 2 | Warm | 1.96 s | 0.00 s | 1.91 s | 156 / 41 | 21.5 | pass |
+| 3 | Warm | 2.03 s | 0.00 s | 1.97 s | 156 / 41 | 20.8 | pass |
+
+The first three rows come from the first smoke run, before the script reported `eval_duration`. All six answers were `{"favored_team": "Team A", "evidence_ids": ["E1", "E2"], "summary": "Both models favor Team A."}`. macOS reported 16% free memory with the model loaded.
+
+Direct checks against the same server:
+
+- The schema held under an adversarial prompt ("Write a short poem… Do not use JSON" with an integer-only schema returned `{"answer": 1}`), and `message.thinking` was empty with `think: false`.
+- A 5-token budget returned `done_reason: "length"` with cut-off JSON; through the client, an 8-token budget returned `truncated`.
+- Client outcomes on the real server: missing tag `nope:1b` → `model_missing` (HTTP 404, nothing downloaded); `nope:1b` with fallback `qwen3.5:9b` → success, `used_fallback=True`, 1.74 s; closed port 11999 → `server_unavailable`; empty environment → `disabled`; endpoint `192.168.1.5` → `invalid_config`; 0.2 s timeout on an unloaded model → `timeout`.
+
+No hardware or access blocker: the 9B model fits on this 16 GB M4, but leaves little free memory while loaded. The default 60 s timeout covers the measured 23.5 s first load.
+
+## Task record
+
+- Task ID / issue / PR: MM-AI-001 / — / PR pending
+- Human owner: Michael Sainz
+- Goal: install a local model and hand off a bounded, typed local LLM client for MM-AI-003.
+- Acceptance criteria (declared before coding): the checks above, plus codex's scoping (loopback normalization, no proxies, zero requests at import/construction/disabled, fallback only on missing model, response size and deadline bounds).
+- Tool / model / version / settings: Claude Code, Claude Opus 5.5 (implementation). Codex CLI 0.167.0 (scoping, read-only). Runtime model `qwen3.5:9b` as above.
+- Starting commit: `e47defb` (main after PR #31).
+- Assigned branch / worktree: `feat/mm-ai-001-local-llm` / `MarketMind-mm-ai-001`.
+- Scope and constraints: no prompts, evidence envelope, caching or dashboard wiring (MM-AI-002–004). No new Python dependency. `app.py` unchanged.
+- Start / end time: about 13:15–13:45 PST, December 7 (approximate, from session file times). Includes a 7.6 GB model download (about 12 min).
+- Elapsed / human review time: about 30 min elapsed; human review pending.
+- Human interventions and corrections: Michael asked for the install and implementation; no corrections yet.
+- Changes: `marketmind_dashboard/local_llm.py` (client), `tests/test_mm_ai_001_local_llm.py` (56 tests), `scripts/local_llm_smoke.py` (real smoke), `.env.example`, README, this record, STATUS/BACKLOG/PHASE-1-5 state, DECISIONS entry.
+- Checks actually run, exit status, evidence: `python -m unittest tests.test_mm_ai_001_local_llm` (56 tests, OK); full `python -m unittest discover -s tests` (333 tests, OK, exit 0); `python scripts/check_repo.py` (PASS, exit 0); `git diff --check` (clean); the real smoke above (exit 0, twice); mutation spot checks (removing the loopback guard, truncation check, missing-model-only fallback, NaN rejection or smoke answer checks each made tests fail).
+- Independent reviewer and findings: pending.
+- Rework cycles / first-candidate accepted: pending review.
+- Outcome: pending.
+- Cost / tokens: unknown.
+- Final commit / PR: pending.
+- Limitations / next step: the client does not validate output against the schema or evidence (MM-AI-003). The smoke is one synthetic prompt, not a quality evaluation; MM-AI-005 owns that. Latency is from one machine and depends on memory pressure. `ollama serve` must be started by hand. Ollama's `/api/show`, `/api/version` and error-format doc pages returned 404 when checked, so those response shapes come from the installed 0.40.21 server. Next: MM-AI-002 (Ready) can start; MM-AI-003 needs 001 and 002.
+
+## Orchestration evidence
+
+- Coordinating PM and parent task/story: Michael Sainz; Phase 1.5.
+- Specialist roles / agent IDs / actual tool and model: Codex CLI 0.167.0 with the marketmind-product-manager skill, read-only scoping consultation; Claude Code (Claude Opus 5.5) implementation; a Claude web-fetch subagent read the Ollama docs.
+- Worker briefs: codex was asked for the scope boundary, client interface, configuration, fallback placement, tests and records, and risks. Its answer was adopted; the implementation adds two failure kinds it did not list (`invalid_request`, `response_too_large`) and the `/api/show` lookup after the smoke showed MLX builds omit quantization from `/api/tags`.
+- Separate reviewer, reviewed revision, findings and resolution/re-review: pending.

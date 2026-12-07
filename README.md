@@ -21,7 +21,7 @@ tracked in [NBA-005](docs/tasks/NBA-005.md).
 - [Verified NBA and Kalshi data sample](docs/tasks/NBA-001.md)
 - [Agent instructions](AGENTS.md) and [PM coordination](docs/ORCHESTRATION.md)
 - [Evaluation plan](docs/EVALUATION.md)
-- [Phase 1.5 automated game recap plan (not implemented)](docs/product/PHASE-1-5.md)
+- [Phase 1.5 automated game recap plan (in progress)](docs/product/PHASE-1-5.md)
 - [Phase 1 historical data and feature contract](docs/product/MM-901-CONTRACT.md)
 
 ## Run the offline dashboard
@@ -78,6 +78,16 @@ accepted; anything else shows a reason in the panel, and everything else works
 unchanged. The row-level holdout forecasts and results stay private. `snapshot` then also logs the
 experimental forecast, and `evaluate` reports Elo versus experimental
 separately from market results. Details: [MM-908](docs/tasks/MM-908.md).
+
+### Optional local LLM (MM-AI-001)
+
+`marketmind_dashboard/local_llm.py` is a bounded client for a local
+[Ollama](https://ollama.com) server, the base for the Phase 1.5 game recaps.
+It is off by default, accepts only loopback endpoints, never downloads models
+and is not yet used by the dashboard, so nothing above needs Ollama. To try it:
+`brew install ollama`, `ollama serve`, `ollama pull qwen3.5:9b` (about 7.6 GB),
+then `python scripts/local_llm_smoke.py`. Setup, settings and the measured
+smoke result: [MM-AI-001](docs/tasks/MM-AI-001.md).
 
 ## Log and evaluate pregame observations (NBA-003)
 
