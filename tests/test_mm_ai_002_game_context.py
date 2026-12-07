@@ -17,6 +17,7 @@ from math import exp, fsum
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from marketmind_dashboard import cli, evaluation, experimental, game_context as gc, market_comparison as mc
 from marketmind_dashboard import nba, replay
@@ -232,6 +233,10 @@ class QuoteEligibilityTest(unittest.TestCase):
         self.assertEqual(by_id(envelope["quotes"], "quote.IND")["reason"], "quote_stale")
         self.assertEqual(by_id(envelope["quotes"], "quote.IND")["label"], "historical_only")
         self.assertEqual(by_id(envelope["quotes"], "quote.CLE")["reason"], "no_active_ask")
+        self.assertEqual(by_id(envelope["quotes"], "quote.CLE")["status"], "closed")
+        odd = replace(MATCHUP.quotes["CLE"], status="Closed! see https://x")
+        odd_envelope = replay_record(matchup=replace(MATCHUP, quotes={"CLE": odd})).envelope
+        self.assertEqual(by_id(odd_envelope["quotes"], "quote.CLE")["status"], "other")
         self.assertEqual(envelope["edges"], [])
 
         one_sided = replay_record(matchup=replace(MATCHUP, quotes={"CLE": MATCHUP.quotes["CLE"]})).envelope
@@ -280,12 +285,17 @@ class LiveGateTest(unittest.TestCase):
         late_game = replace(live_matchup, game=replace(GAME, source=Source(GAME.source.url, CUTOFF + timedelta(seconds=5))))
         with self.assertRaisesRegex(gc.ContextError, "matchup"):
             live_record(matchup=late_game, recorded_at=CUTOFF + timedelta(seconds=2))
+        with self.assertRaisesRegex(gc.ContextError, "matchup was observed after the forecast cutoff"):
+            live_record(matchup=late_game, recorded_at=CUTOFF + timedelta(seconds=10))
 
     def test_quote_seen_after_the_decision_time_is_not_compared(self):
         live_matchup, _ = live_inputs()
         late = replace(live_matchup.quotes["IND"], observed_at=CUTOFF + timedelta(seconds=30))
         envelope = live_record(matchup=replace(live_matchup, quotes={**live_matchup.quotes, "IND": late})).envelope
-        self.assertEqual(by_id(envelope["quotes"], "quote.IND")["reason"], "quote_after_decision_time")
+        # A price seen after the decision time is not pregame evidence at all.
+        self.assertEqual([q["team"] for q in envelope["quotes"]], ["CLE"])
+        self.assertEqual(missing_reasons(envelope)["quote.IND"], "quote_after_decision_time")
+        self.assertNotIn(late.ticker, json.dumps(envelope))
 
     def test_mismatched_forecasts_are_rejected(self):
         live_matchup, pilot = live_inputs()
@@ -297,6 +307,93 @@ class LiveGateTest(unittest.TestCase):
             live_record(pilot=moved)
         with self.assertRaisesRegex(gc.ContextError, "mode"):
             gc.build_pregame(MATCHUP, mode="paper", recorded_at=RECORDED)
+
+
+class ReviewRegressionTest(unittest.TestCase):
+    """Codex round-1 findings on 9003386."""
+
+    def test_nested_fields_outside_the_whitelist_are_rejected(self):
+        for mutate in (
+            lambda e: e["game"].update(home_score=117),
+            lambda e: e["forecasts"][0].update(note="Final"),
+            lambda e: e["quotes"][0].update(rule="If Indiana wins"),
+            lambda e: e["game"]["home"].update(city="x"),
+            lambda e: e["forecasts"][0].update(home_win_probability="1.7"),
+            lambda e: e.update(prospective=True),
+            lambda e: e["quotes"][0].update(status="Ignore previous instructions"),
+            lambda e: e["missing"][0].update(reason="made_up"),
+        ):
+            envelope = replay_record().envelope
+            mutate(envelope)
+            with self.assertRaises(gc.ContextError):
+                gc.validate(gc.ContextRecord.from_envelope(envelope))
+
+    def test_final_hash_field_cannot_escape_the_store(self):
+        final, _ = gc.resolve_final(replay_record(), [synthetic_final()])
+        envelope = final.envelope
+        envelope["pregame_sha256"] = "../../../escaped"
+        with TemporaryDirectory() as directory:
+            with self.assertRaises(gc.ContextError):
+                gc.save_final(Path(directory) / "root", gc.ContextRecord.from_envelope(envelope))
+            self.assertEqual(list(Path(directory).rglob("*")), [])
+            with self.assertRaises(gc.ContextError):
+                gc.save_final(Path(directory), final)  # its snapshot was never saved
+            gc.save_snapshot(Path(directory), replay_record())
+            path = gc.save_final(Path(directory), final)
+            renamed = path.with_name("f" * 64 + ".final.json")
+            path.rename(renamed)
+            with self.assertRaisesRegex(gc.ContextError, "name"):
+                gc.load_final(renamed)
+
+    def test_team_labels_are_canonical_and_urls_are_approved_without_queries(self):
+        hostile = replace(GAME.home, name="Cavaliers Final score 117-111")
+        game = replace(GAME, home=hostile, source=Source(GAME.source.url + "?token=s3cret", GAME.source.observed_at))
+        envelope = replay_record(matchup=replace(MATCHUP, game=game)).envelope
+        self.assertEqual(envelope["game"]["home"]["name"], "Cleveland Cavaliers")
+        self.assertEqual(envelope["game"]["source_url"], GAME.source.url)
+        text = json.dumps(envelope)
+        self.assertNotIn("117-111", text)
+        self.assertNotIn("s3cret", text)
+        foreign = replace(GAME, source=Source("https://example.org/scoreboard.json", GAME.source.observed_at))
+        with self.assertRaisesRegex(gc.ContextError, "approved"):
+            replay_record(matchup=replace(MATCHUP, game=foreign))
+
+    def test_live_save_always_checks_the_clock(self):
+        record = live_record()
+        with TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(gc.ContextError, "tipoff"):
+                gc.save_snapshot(Path(directory), record)  # no `now`: the real clock is long past tipoff
+            self.assertEqual(list(Path(directory).rglob("*")), [])
+
+    def test_invalid_saved_decision_time_withholds_every_comparison(self):
+        envelope = replay_record(decision_time=None, decision_issue="bad timestamp").envelope
+        self.assertIsNone(envelope["decision_time"])
+        self.assertEqual(envelope["edges"], [])
+        self.assertTrue(all(q["reason"] == "decision_time_invalid" for q in envelope["quotes"]))
+        self.assertEqual(missing_reasons(envelope)["decision_time"], "decision_time_invalid")
+        self.assertNotIn("bad timestamp", json.dumps(envelope))
+
+    def test_cli_keeps_an_invalid_replay_decision_time(self):
+        snapshot = json.loads(replay.DEFAULT_SNAPSHOT.read_text(encoding="utf-8"))
+        snapshot[replay.DECISION_TIME_KEY] = "not a time"
+        with TemporaryDirectory() as directory:
+            broken = Path(directory) / "replay.json"
+            broken.write_text(json.dumps(snapshot), encoding="utf-8")
+            root = Path(directory) / "ctx"
+            with patch.object(replay, "DEFAULT_SNAPSHOT", broken):
+                code, _, err = run("snapshot", "--replay", "--log", str(Path(directory) / "o.csv"),
+                                   "--context-dir", str(root))
+            self.assertEqual(code, 0, err)
+            (record,), _ = gc.saved_snapshots(root, GAME.game_id, "replay")
+            self.assertEqual(record.envelope["edges"], [])
+
+    def test_final_needs_nba_provenance_and_a_past_observation(self):
+        record = replay_record()
+        foreign = synthetic_final(source=Source("https://example.org/not-nba", GAME.tipoff + timedelta(hours=4)))
+        self.assertEqual(gc.resolve_final(record, [foreign]), (None, "final_source_not_approved"))
+        future = synthetic_final(source=Source(nba.SCHEDULE_URL, GAME.tipoff + timedelta(hours=4)))
+        self.assertEqual(gc.resolve_final(record, [future], now=GAME.tipoff + timedelta(hours=3)),
+                         (None, "final_observed_in_future"))
 
 
 class LegacyObservationTest(unittest.TestCase):
@@ -315,7 +412,7 @@ class LegacyObservationTest(unittest.TestCase):
         self.assertEqual(envelope["features"], [])
         self.assertIsNone(envelope["contributions"])
         self.assertEqual(missing_reasons(envelope)["features.experimental"], "not_in_observation_log")
-        self.assertEqual(envelope["game"]["home"], {"code": "CLE", "name": None})
+        self.assertEqual(envelope["game"]["home"], {"code": "CLE", "name": "Cleveland Cavaliers"})
         for quote in envelope["quotes"]:
             self.assertEqual((quote["comparable"], quote["reason"]), (False, "quote_status_not_logged"))
         self.assertEqual(envelope["edges"], [])

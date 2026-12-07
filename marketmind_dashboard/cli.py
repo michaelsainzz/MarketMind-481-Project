@@ -39,9 +39,9 @@ def _snapshot(args: argparse.Namespace) -> int:
     frozen, frozen_reason = experimental.configured_model()
     pilots: dict[str, experimental.ExperimentalForecast] = {}
     pilot_issues: dict[str, str] = {}
-    decision_time = None
+    decision_time, decision_issue = None, None
     if args.replay:
-        matchup, schedule, (decision_time, _) = replay.load_replay_bundle(
+        matchup, schedule, (decision_time, decision_issue) = replay.load_replay_bundle(
             replay.DEFAULT_SNAPSHOT, history_path=replay.DEFAULT_HISTORY)
         matchups, mode, notes = [matchup], "replay", {}
         if matchup.forecast_issue:
@@ -88,12 +88,13 @@ def _snapshot(args: argparse.Namespace) -> int:
             print(f"    note: {notes[row.game_id]}")
     if args.context_dir is not None:
         _save_contexts(args.context_dir, matchups, mode=mode, recorded_at=logged_at, pilots=pilots,
-                       pilot_issues=pilot_issues, frozen=frozen, decision_time=decision_time)
+                       pilot_issues=pilot_issues, frozen=frozen, decision_time=decision_time,
+                       decision_issue=decision_issue)
     return 0
 
 
 def _save_contexts(root: Path, matchups, *, mode, recorded_at, pilots, pilot_issues, frozen,
-                   decision_time) -> None:
+                   decision_time, decision_issue) -> None:
     """Save each eligible game's pregame evidence envelope (MM-AI-002)."""
     for matchup in matchups:
         game = matchup.game
@@ -101,7 +102,7 @@ def _save_contexts(root: Path, matchups, *, mode, recorded_at, pilots, pilot_iss
             record = game_context.build_pregame(
                 matchup, mode=mode, recorded_at=recorded_at, experimental=pilots.get(game.game_id),
                 experimental_issue=pilot_issues.get(game.game_id), frozen=frozen,
-                decision_time=decision_time)
+                decision_time=decision_time, decision_issue=decision_issue)
             path = game_context.save_snapshot(
                 root, record, now=datetime.now(timezone.utc) if mode == "live" else None)
         except game_context.ContextError as exc:

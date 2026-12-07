@@ -34,7 +34,7 @@ written atomically; a final resolution sits beside it as ``<sha>.final.json``.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 import hashlib
 import json
@@ -44,9 +44,10 @@ from pathlib import Path
 import re
 from tempfile import NamedTemporaryFile
 from typing import Iterable, Mapping, Sequence
+from urllib.parse import urlsplit, urlunsplit
 
-from . import elo, evaluation, experimental as stat, market_comparison as mc
-from .models import NBA_FINAL, DataError, Forecast, Game, Matchup, MatchState, Quote
+from . import elo, evaluation, experimental as stat, kalshi, market_comparison as mc, nba
+from .models import NBA_FINAL, DataError, Forecast, Game, Matchup, MatchState
 from .statistical_model import _prepare, _sigmoid
 
 
@@ -76,8 +77,24 @@ REASONS = {
     "decision_time_not_pregame": "The decision time is at or after tipoff.",
     "forecast_not_comparable": "No forecast qualified for comparison with this ask.",
     "quote_status_not_logged": "The observation log does not record quote status, so eligibility is unprovable.",
+    "decision_time_invalid": "The saved decision time is invalid, so no comparison is computed.",
     "not_eligible": "The ask failed a comparison check.",
 }
+
+# Labels come from this table keyed by the validated tricode, never from feed text.
+TEAM_NAMES = {
+    "ATL": "Atlanta Hawks", "BOS": "Boston Celtics", "BKN": "Brooklyn Nets", "CHA": "Charlotte Hornets",
+    "CHI": "Chicago Bulls", "CLE": "Cleveland Cavaliers", "DAL": "Dallas Mavericks", "DEN": "Denver Nuggets",
+    "DET": "Detroit Pistons", "GSW": "Golden State Warriors", "HOU": "Houston Rockets", "IND": "Indiana Pacers",
+    "LAC": "LA Clippers", "LAL": "Los Angeles Lakers", "MEM": "Memphis Grizzlies", "MIA": "Miami Heat",
+    "MIL": "Milwaukee Bucks", "MIN": "Minnesota Timberwolves", "NOP": "New Orleans Pelicans",
+    "NYK": "New York Knicks", "OKC": "Oklahoma City Thunder", "ORL": "Orlando Magic",
+    "PHI": "Philadelphia 76ers", "PHX": "Phoenix Suns", "POR": "Portland Trail Blazers",
+    "SAC": "Sacramento Kings", "SAS": "San Antonio Spurs", "TOR": "Toronto Raptors", "UTA": "Utah Jazz",
+    "WAS": "Washington Wizards",
+}
+NBA_HOSTS = frozenset({urlsplit(nba.SCOREBOARD_URL).hostname, urlsplit(nba.SCHEDULE_URL).hostname})
+KALSHI_HOSTS = frozenset({urlsplit(kalshi.EVENT_URL_TEMPLATE).hostname})
 
 ISSUE_CODES = {
     "no validated YES ask for this team": "no_validated_ask",
@@ -99,6 +116,7 @@ UNITS = {
 }
 
 _HEX64 = re.compile(r"[0-9a-f]{64}")
+_STATUS = re.compile(r"[a-z_]{1,24}")
 _GAME_ID = re.compile(r"[0-9A-Za-z]{1,20}")
 _TOP_LEVEL = {"schema_version", "kind", "mode", "provenance", "prospective", "record_source", "recorded_at",
               "decision_time", "game", "history", "market", "forecasts", "features", "contributions",
@@ -188,8 +206,30 @@ def _forecast_item(model: str, forecast: Forecast, home_code: str, away_code: st
     }
 
 
-def _team(code: str, name: str | None) -> dict:
-    return {"code": code, "name": name}
+def _team(code: str) -> dict:
+    return {"code": code, "name": TEAM_NAMES.get(code)}
+
+
+def approved_url(url: str | None, hosts: frozenset[str]) -> str | None:
+    """``https://host/path`` for an approved public host, without credentials, port, query or fragment."""
+    if not isinstance(url, str):
+        return None
+    try:
+        parts = urlsplit(url.strip())
+        port = parts.port
+    except ValueError:
+        return None
+    if (parts.scheme != "https" or parts.hostname not in hosts or parts.username or parts.password
+            or port is not None or not parts.path.isascii()):
+        return None
+    return urlunsplit(("https", parts.hostname, parts.path, "", ""))
+
+
+def _source_url(url: str | None, hosts: frozenset[str], what: str) -> str:
+    approved = approved_url(url, hosts)
+    if approved is None:
+        raise ContextError(f"the {what} source is not an approved public URL")
+    return approved
 
 
 # --- Contributions --------------------------------------------------------------
@@ -252,6 +292,8 @@ def _check_timing(game: Game, forecasts: Sequence[Forecast], *, mode: str, recor
             raise ContextError("a forecast cutoff is after the recorded time")
     if mode == "live" and game.source.observed_at > recorded_at:
         raise ContextError("the NBA matchup was observed after the recorded time")
+    if mode == "live" and any(game.source.observed_at > forecast.cutoff for forecast in forecasts):
+        raise ContextError("the NBA matchup was observed after the forecast cutoff")
     for forecast in forecasts:
         if forecast.source is None:
             raise ContextError("a forecast has no NBA history source")
@@ -259,8 +301,18 @@ def _check_timing(game: Game, forecasts: Sequence[Forecast], *, mode: str, recor
             raise ContextError("NBA history was observed after the forecast cutoff")
 
 
+def _status(text: str) -> str | None:
+    """Kalshi's market status as a short lowercase token; anything else is ``other``."""
+    token = text.strip().lower()
+    return None if not token else token if _STATUS.fullmatch(token) else "other"
+
+
+_AFTER_DECISION = "quote observed after the comparison time"
+
+
 def _quotes_and_edges(game: Game, comparison: mc.Comparison, event_url: str | None,
-                      forecasts_present: bool) -> tuple[list[dict], list[dict], list[dict]]:
+                      forecasts_present: bool, comparison_reason: str | None = None,
+                      ) -> tuple[list[dict], list[dict], list[dict]]:
     quotes, edges, missing = [], [], []
     for row in comparison.rows:
         code = row.team.code
@@ -270,13 +322,14 @@ def _quotes_and_edges(game: Game, comparison: mc.Comparison, event_url: str | No
                           "edge_pp": _number(row.cell(model).edge_pp), "unit": "percentage_points",
                           "basis": "before_fees_and_slippage"})
         quote = row.quote
-        if quote is None:
+        if quote is None or row.quote_issue == _AFTER_DECISION:
+            # A price seen after the decision time is not pregame evidence, so it is not kept.
             missing.append(_missing(f"quote.{code}", reason_code(row.quote_issue)))
             continue
         if compared:
             reason = None
         elif comparison.issue:
-            reason = reason_code(comparison.issue)
+            reason = comparison_reason or reason_code(comparison.issue)
         elif row.quote_issue:
             reason = reason_code(row.quote_issue)
         else:
@@ -289,7 +342,7 @@ def _quotes_and_edges(game: Game, comparison: mc.Comparison, event_url: str | No
             "unit": "cents",
             "observed_at": _stamp(quote.observed_at),
             "source_url": event_url,
-            "status": quote.status.lower() or None,
+            "status": _status(quote.status),
             "comparable": reason is None,
             "label": "comparable" if reason is None else "historical_only",
             "reason": reason,
@@ -307,12 +360,14 @@ def build_pregame(
     experimental_issue: str | None = None,
     frozen: stat.FrozenModel | None = None,
     decision_time: datetime | None = None,
+    decision_issue: str | None = None,
 ) -> ContextRecord:
     """Build the pregame envelope for one matchup, or raise :class:`ContextError`.
 
     ``recorded_at`` is when the evidence is saved (after every read). A live
     decision time is ``recorded_at``; a replay uses the stored decision time or
-    :func:`market_comparison.replay_comparison_time`.
+    :func:`market_comparison.replay_comparison_time`. ``decision_issue`` marks
+    a stored replay decision time as unusable: no comparison is computed then.
     """
     game = matchup.game
     elo_forecast = matchup.forecast
@@ -332,6 +387,9 @@ def build_pregame(
     if not forecasts:
         raise ContextError("no valid forecast is available for this game")
     _check_timing(game, forecasts, mode=mode, recorded_at=recorded_at)
+    game_url = _source_url(game.source.url, NBA_HOSTS, "NBA matchup")
+    history = elo_forecast.source
+    history_url = _source_url(history.url, NBA_HOSTS, "NBA history")
 
     home, away = game.home.code, game.away.code
     missing: list[dict] = []
@@ -353,8 +411,12 @@ def build_pregame(
 
     matched = matchup.state is MatchState.MATCHED
     quotes = dict(matchup.quotes) if matched else {}
+    invalid_clock = mode == "replay" and decision_issue is not None
     if mode == "live":
         when = recorded_at
+    elif invalid_clock:
+        when = None
+        missing.append(_missing("decision_time", "decision_time_invalid"))
     else:
         when = mc.replay_comparison_time(game, quotes.values(), forecasts, decision_time=decision_time)
     comparison = mc.compare(game, quotes, elo_forecast, pilot, comparison_time=when,
@@ -365,14 +427,15 @@ def build_pregame(
                      "home_pp": _number(mc.model_gap_pp(pilot.home_win_probability, elo_forecast.home_win_probability)),
                      "away_pp": _number(mc.model_gap_pp(pilot.away_win_probability, elo_forecast.away_win_probability))}
     if matched:
-        event_url = matchup.event.source.url if matchup.event is not None else None
-        quote_items, edges, quote_missing = _quotes_and_edges(game, comparison, event_url, True)
+        event_url = (_source_url(matchup.event.source.url, KALSHI_HOSTS, "Kalshi event")
+                     if matchup.event is not None else None)
+        quote_items, edges, quote_missing = _quotes_and_edges(
+            game, comparison, event_url, True, "decision_time_invalid" if invalid_clock else None)
         missing.extend(quote_missing)
     else:
         quote_items, edges = [], []
         missing.append(_missing("market", "market_not_matched"))
 
-    history = elo_forecast.source
     envelope = {
         "schema_version": SCHEMA_VERSION,
         "kind": "pregame",
@@ -388,12 +451,12 @@ def build_pregame(
             "schedule_date": game.schedule_date.isoformat(),
             "tipoff": _stamp(game.tipoff),
             "status": "scheduled",
-            "home": _team(home, game.home.label),
-            "away": _team(away, game.away.label),
-            "source_url": game.source.url,
+            "home": _team(home),
+            "away": _team(away),
+            "source_url": game_url,
             "observed_at": _stamp(game.source.observed_at),
         },
-        "history": {"id": "history", "source_url": history.url, "observed_at": _stamp(history.observed_at),
+        "history": {"id": "history", "source_url": history_url, "observed_at": _stamp(history.observed_at),
                     "policy": "observed_before_cutoff" if mode == "live" else "reconstructed_backtest"},
         "market": {"id": "market", "match_state": matchup.state.value},
         "forecasts": items,
@@ -426,7 +489,7 @@ def from_observation(row: evaluation.Observation) -> ContextRecord:
         forecasts.append(_forecast_item(ELO, elo_forecast, row.home_code, row.away_code,
                                         freeze_id=None, explanation="not_captured"))
         missing.append(_missing("forecast.elo.explanation", "elo_ratings_not_captured"))
-        history = {"id": "history", "source_url": row.forecast_source_url,
+        history = {"id": "history", "source_url": _source_url(row.forecast_source_url, NBA_HOSTS, "NBA history"),
                    "observed_at": _stamp(row.forecast_source_observed_at),
                    "policy": "observed_before_cutoff" if row.mode == "live" else "reconstructed_backtest"}
         if row.has_experimental:
@@ -450,7 +513,8 @@ def from_observation(row: evaluation.Observation) -> ContextRecord:
                 continue
             quotes.append({"id": f"quote.{code}", "team": code, "ticker": ticker, "ask_cents": _number(ask),
                            "unit": "cents", "observed_at": _stamp(row.market_observed_at),
-                           "source_url": row.market_source_url, "status": None, "comparable": False,
+                           "source_url": approved_url(row.market_source_url, KALSHI_HOSTS),
+                           "status": None, "comparable": False,
                            "label": "historical_only", "reason": "quote_status_not_logged", "age_seconds": None})
     else:
         missing.append(_missing("market", "market_not_matched"))
@@ -469,8 +533,9 @@ def from_observation(row: evaluation.Observation) -> ContextRecord:
         "decision_time": _stamp(row.logged_at) if row.mode == "live" else None,
         "game": {"id": "game", "game_id": row.game_id, "schedule_date": row.schedule_date.isoformat(),
                  "tipoff": _stamp(row.tipoff), "status": "scheduled",
-                 "home": _team(row.home_code, None), "away": _team(row.away_code, None),
-                 "source_url": row.nba_source_url, "observed_at": _stamp(row.nba_observed_at)},
+                 "home": _team(row.home_code), "away": _team(row.away_code),
+                 "source_url": _source_url(row.nba_source_url, NBA_HOSTS, "NBA matchup"),
+                 "observed_at": _stamp(row.nba_observed_at)},
         "history": history,
         "market": {"id": "market", "match_state": state},
         "forecasts": forecasts,
@@ -496,35 +561,178 @@ def _parse_stamp(text: object, name: str) -> datetime:
     return stamp
 
 
+_KEYS = {
+    "game": {"id", "game_id", "schedule_date", "tipoff", "status", "home", "away", "source_url", "observed_at"},
+    "team": {"code", "name"},
+    "history": {"id", "source_url", "observed_at", "policy"},
+    "market": {"id", "match_state"},
+    "forecast": {"id", "model", "label", "model_version", "freeze_id", "cutoff", "home_win_probability",
+                 "away_win_probability", "unit", "favorite", "explanation"},
+    "feature": {"id", "input", "label", "unit", "value", "available", "imputed", "missing_reason"},
+    "contributions": {"id", "model", "unit", "intercept", "logit", "check", "items"},
+    "contribution": {"id", "input", "standardized_value", "coefficient", "home_log_odds", "imputed"},
+    "model_gap": {"id", "unit", "home_pp", "away_pp"},
+    "quote": {"id", "team", "ticker", "ask_cents", "unit", "observed_at", "source_url", "status", "comparable",
+              "label", "reason", "age_seconds"},
+    "edge": {"id", "model", "team", "edge_pp", "unit", "basis"},
+    "missing": {"id", "field", "reason"},
+    "final": {"id", "status", "winner", "home_score", "away_score", "source_url", "observed_at"},
+    "result": {"id", "model", "forecast_id", "cutoff", "favorite", "favorite_correct", "winner_probability",
+               "brier"},
+}
+_TICKER = re.compile(r"[A-Z0-9][A-Z0-9.-]{0,63}")
+_TEAM_CODE = re.compile(r"[A-Z]{3}")
+
+
+def _require(condition: bool, message: str) -> None:
+    if not condition:
+        raise ContextError(f"the snapshot is invalid: {message}")
+
+
+def _shape(value: object, kind: str) -> dict:
+    _require(isinstance(value, dict) and set(value) == _KEYS[kind], f"unexpected {kind} fields")
+    return value
+
+
+def _items(value: object, kind: str) -> list[dict]:
+    _require(isinstance(value, list), f"{kind} must be a list")
+    return [_shape(item, kind) for item in value]
+
+
+def _decimal(text: object, low: Decimal | None, high: Decimal | None, what: str) -> Decimal:
+    try:
+        number = Decimal(text) if isinstance(text, str) else None
+    except ArithmeticError:
+        number = None
+    _require(number is not None and number.is_finite(), f"{what} is not a decimal string")
+    _require((low is None or number >= low) and (high is None or number <= high), f"{what} is out of range")
+    return number
+
+
+def _flag(value: object) -> bool:
+    return isinstance(value, bool)
+
+
+def _reason(value: object, *, optional: bool = False) -> None:
+    _require((optional and value is None) or value in REASONS, "unknown reason code")
+
+
+def _validate_pregame(envelope: dict) -> None:
+    mode = envelope["mode"]
+    _require(envelope["kind"] == "pregame" and mode in MODES, "unexpected kind or mode")
+    _require(envelope["prospective"] is (mode == "live"), "prospective flag does not match the mode")
+    _require(envelope["provenance"] == ("prospective_pregame" if mode == "live" else "historical_backtest"),
+             "provenance does not match the mode")
+    _require(envelope["record_source"] in ("matchup", "observation_log"), "unexpected record source")
+    recorded_at = _parse_stamp(envelope["recorded_at"], "recorded_at")
+    if envelope["decision_time"] is not None:
+        _parse_stamp(envelope["decision_time"], "decision_time")
+
+    game = _shape(envelope["game"], "game")
+    _require(game["id"] == "game" and isinstance(game["game_id"], str) and _GAME_ID.fullmatch(game["game_id"]),
+             "no valid game identity")
+    _require(game["status"] == "scheduled", "the game is not marked scheduled")
+    tipoff = _parse_stamp(game["tipoff"], "tipoff")
+    _require(_parse_stamp(game["observed_at"], "observed_at") < tipoff, "matchup observed at or after tipoff")
+    _require(approved_url(game["source_url"], NBA_HOSTS) == game["source_url"], "unapproved NBA source")
+    try:
+        datetime.strptime(game["schedule_date"], "%Y-%m-%d")
+    except (TypeError, ValueError):
+        _require(False, "invalid schedule date")
+    codes = []
+    for side in ("home", "away"):
+        team = _shape(game[side], "team")
+        _require(isinstance(team["code"], str) and bool(_TEAM_CODE.fullmatch(team["code"])), "invalid team code")
+        _require(team["name"] == TEAM_NAMES.get(team["code"]), "team name is not canonical")
+        codes.append(team["code"])
+    _require(codes[0] != codes[1], "home and away teams are the same")
+    if mode == "live":
+        _require(recorded_at < tipoff, "the live snapshot was recorded at or after tipoff")
+
+    if envelope["history"] is not None:
+        history = _shape(envelope["history"], "history")
+        _require(approved_url(history["source_url"], NBA_HOSTS) == history["source_url"], "unapproved history source")
+        _require(history["policy"] in ("observed_before_cutoff", "reconstructed_backtest"), "unknown history policy")
+        _parse_stamp(history["observed_at"], "history observed_at")
+    market = _shape(envelope["market"], "market")
+    _require(market["match_state"] in {state.value for state in MatchState} | {"unknown"}, "unknown match state")
+
+    forecasts = _items(envelope["forecasts"], "forecast")
+    _require(bool(forecasts), "the snapshot holds no forecast")
+    for item in forecasts:
+        _require(item["model"] in mc.MODELS and item["id"] == f"forecast.{item['model']}", "unknown forecast model")
+        _require(_parse_stamp(item["cutoff"], "cutoff") < tipoff, "a forecast cutoff is not before tipoff")
+        home = _decimal(item["home_win_probability"], Decimal(0), Decimal(1), "probability")
+        away = _decimal(item["away_win_probability"], Decimal(0), Decimal(1), "probability")
+        _require(abs(home + away - 1) <= Decimal("0.000001"), "probabilities do not sum to one")
+        _require(item["favorite"] in (None, *codes), "favorite is not one of the teams")
+        _require(item["unit"] == "probability", "unexpected forecast unit")
+    for item in _items(envelope["features"], "feature"):
+        _require(item["input"] in stat.INPUTS and item["unit"] == UNITS[item["input"]], "unknown feature")
+        _require(item["value"] is None or isinstance(item["value"], (int, float)), "feature value is not a number")
+        _reason(item["missing_reason"], optional=True)
+    if envelope["contributions"] is not None:
+        block = _shape(envelope["contributions"], "contributions")
+        _require(block["check"] == "reproduced" and block["unit"] == "home_log_odds", "unverified contributions")
+        for item in _items(block["items"], "contribution"):
+            _require(item["input"] in stat.INPUTS and _flag(item["imputed"]), "unknown contribution")
+    if envelope["model_gap"] is not None:
+        gap = _shape(envelope["model_gap"], "model_gap")
+        _decimal(gap["home_pp"], Decimal(-100), Decimal(100), "model gap")
+        _decimal(gap["away_pp"], Decimal(-100), Decimal(100), "model gap")
+    for quote in _items(envelope["quotes"], "quote"):
+        _require(quote["team"] in codes and quote["id"] == f"quote.{quote['team']}", "quote for an unknown team")
+        _require(isinstance(quote["ticker"], str) and bool(_TICKER.fullmatch(quote["ticker"])), "invalid ticker")
+        _decimal(quote["ask_cents"], Decimal("0.0001"), Decimal(100), "ask")
+        _require(quote["source_url"] is None or approved_url(quote["source_url"], KALSHI_HOSTS) == quote["source_url"],
+                 "unapproved market source")
+        _require(_parse_stamp(quote["observed_at"], "quote observed_at") < tipoff, "ask observed at or after tipoff")
+        _require(_flag(quote["comparable"]) and quote["comparable"] is (quote["reason"] is None), "inconsistent ask")
+        _reason(quote["reason"], optional=True)
+        _require(quote["status"] is None or (isinstance(quote["status"], str) and bool(_STATUS.fullmatch(quote["status"]))),
+                 "invalid quote status")
+    for edge in _items(envelope["edges"], "edge"):
+        _require(edge["team"] in codes and edge["model"] in mc.MODELS, "edge for an unknown team or model")
+        _decimal(edge["edge_pp"], Decimal(-100), Decimal(100), "edge")
+    for item in _items(envelope["missing"], "missing"):
+        _reason(item["reason"])
+    ids = [item["id"] for key in ("forecasts", "features", "quotes", "edges", "missing") for item in envelope[key]]
+    _require(len(ids) == len(set(ids)), "duplicate evidence IDs")
+
+
+def _validate_final(envelope: dict) -> None:
+    _require(envelope["mode"] in MODES, "unexpected mode")
+    _require(isinstance(envelope["game_id"], str) and bool(_GAME_ID.fullmatch(envelope["game_id"])), "invalid game ID")
+    _require(isinstance(envelope["pregame_sha256"], str) and bool(_HEX64.fullmatch(envelope["pregame_sha256"])),
+             "invalid pregame hash")
+    final = _shape(envelope["final"], "final")
+    _require(final["status"] == "final" and isinstance(final["winner"], str) and _TEAM_CODE.fullmatch(final["winner"]),
+             "invalid final")
+    for score in (final["home_score"], final["away_score"]):
+        _require(type(score) is int and score >= 0, "invalid score")
+    _require(approved_url(final["source_url"], NBA_HOSTS) == final["source_url"], "unapproved final source")
+    for item in _items(envelope["results"], "result"):
+        _require(item["model"] in mc.MODELS, "unknown model")
+        _decimal(item["brier"], Decimal(0), Decimal(1), "Brier error")
+
+
 def validate(record: ContextRecord) -> ContextRecord:
-    """Check the hash, schema, field whitelist and pregame invariants."""
+    """Check the hash, schema, every nested field whitelist and the pregame invariants."""
     if hashlib.sha256(record.canonical).hexdigest() != record.sha256:
         raise ContextError("the snapshot hash does not match its evidence")
     try:
         envelope = json.loads(record.canonical)
     except (UnicodeError, json.JSONDecodeError) as exc:
         raise ContextError("the snapshot is not valid JSON") from exc
-    if not isinstance(envelope, dict):
-        raise ContextError("the snapshot is not a JSON object")
+    _require(isinstance(envelope, dict), "not a JSON object")
     if envelope.get("kind") == "final":
-        if envelope.get("schema_version") != FINAL_SCHEMA_VERSION or set(envelope) != _FINAL_LEVEL:
-            raise ContextError("the final record has an unexpected schema")
-        return record
-    if envelope.get("schema_version") != SCHEMA_VERSION or set(envelope) != _TOP_LEVEL:
-        raise ContextError("the snapshot has an unexpected schema")
-    if envelope["kind"] != "pregame" or envelope["mode"] not in MODES:
-        raise ContextError("the snapshot has an unexpected kind or mode")
-    game = envelope["game"]
-    if not isinstance(game, dict) or not _GAME_ID.fullmatch(str(game.get("game_id", ""))):
-        raise ContextError("the snapshot has no valid game identity")
-    tipoff = _parse_stamp(game.get("tipoff"), "tipoff")
-    if envelope["mode"] == "live" and _parse_stamp(envelope["recorded_at"], "recorded_at") >= tipoff:
-        raise ContextError("the live snapshot was recorded at or after tipoff")
-    if not envelope["forecasts"]:
-        raise ContextError("the snapshot holds no forecast")
-    for item in envelope["forecasts"]:
-        if _parse_stamp(item.get("cutoff"), "cutoff") >= tipoff:
-            raise ContextError("a forecast cutoff is not before tipoff")
+        _require(envelope.get("schema_version") == FINAL_SCHEMA_VERSION and set(envelope) == _FINAL_LEVEL,
+                 "unexpected final schema")
+        _validate_final(envelope)
+    else:
+        _require(envelope.get("schema_version") == SCHEMA_VERSION and set(envelope) == _TOP_LEVEL,
+                 "unexpected schema")
+        _validate_pregame(envelope)
     return record
 
 
@@ -585,12 +793,12 @@ def still_pregame(record: ContextRecord, now: datetime, current_game: Game | Non
 
 def save_snapshot(root: Path, record: ContextRecord, *, now: datetime | None = None,
                   current_game: Game | None = None) -> Path:
-    """Atomically save a pregame snapshot; a live one is first rechecked against ``now``."""
+    """Atomically save a pregame snapshot; a live one is first rechecked against ``now`` (default: the clock)."""
     validate(record)
     if record.kind != "pregame":
         raise ContextError("only pregame records are saved as snapshots")
-    if now is not None:
-        still_pregame(record, now, current_game)
+    if record.mode == "live":
+        still_pregame(record, now or datetime.now(timezone.utc), current_game)
     path = _directory(root, record.game_id, record.mode) / f"{record.sha256}.json"
     if path.is_file():
         try:
@@ -649,7 +857,8 @@ def select_snapshot(records: Iterable[ContextRecord], *, game_id: str, mode: str
 
 # --- Final resolution -----------------------------------------------------------
 
-def resolve_final(record: ContextRecord, games: Iterable[Game]) -> tuple[ContextRecord | None, str | None]:
+def resolve_final(record: ContextRecord, games: Iterable[Game], *,
+                  now: datetime | None = None) -> tuple[ContextRecord | None, str | None]:
     """Join a verified NBA final to a saved pregame snapshot; ``(None, reason)`` if it cannot."""
     envelope = validate(record).envelope
     game = envelope["game"]
@@ -668,6 +877,11 @@ def resolve_final(record: ContextRecord, games: Iterable[Game]) -> tuple[Context
     tipoff = _parse_stamp(game["tipoff"], "tipoff")
     if final.source is None or final.source.observed_at <= tipoff:
         return None, "final_observed_before_tipoff"
+    final_url = approved_url(final.source.url, NBA_HOSTS)
+    if final_url is None:
+        return None, "final_source_not_approved"
+    if final.source.observed_at > (now or datetime.now(timezone.utc)):
+        return None, "final_observed_in_future"
 
     home_won = final.home_score > final.away_score
     winner = final.home.code if home_won else final.away.code
@@ -694,18 +908,23 @@ def resolve_final(record: ContextRecord, games: Iterable[Game]) -> tuple[Context
         "pregame_sha256": record.sha256,
         "final": {"id": "final", "status": "final", "winner": winner,
                   "home_score": final.home_score, "away_score": final.away_score,
-                  "source_url": final.source.url, "observed_at": _stamp(final.source.observed_at)},
+                  "source_url": final_url, "observed_at": _stamp(final.source.observed_at)},
         "results": results,
     }
     return ContextRecord.from_envelope(body), None
 
 
 def save_final(root: Path, final: ContextRecord) -> Path:
+    """Save a final beside the saved snapshot it resolves; that snapshot must exist and match."""
     validate(final)
     envelope = final.envelope
     if envelope["kind"] != "final":
         raise ContextError("only final records are saved as finals")
-    path = _directory(root, envelope["game_id"], envelope["mode"]) / f"{envelope['pregame_sha256']}.final.json"
+    directory = _directory(root, envelope["game_id"], envelope["mode"])
+    snapshot = load_snapshot(directory / f"{envelope['pregame_sha256']}.json")
+    if snapshot.game_id != envelope["game_id"] or snapshot.mode != envelope["mode"]:
+        raise ContextError("the final does not match its saved snapshot")
+    path = directory / f"{envelope['pregame_sha256']}.final.json"
     _write_atomic(path, _stored(final))
     return path
 
@@ -714,4 +933,6 @@ def load_final(path: Path) -> ContextRecord:
     record = _read(path)
     if record.kind != "final":
         raise ContextError("the file is not a final record")
+    if Path(path).name != f"{record.envelope['pregame_sha256']}.final.json":
+        raise ContextError("the final file name does not match its snapshot hash")
     return record
