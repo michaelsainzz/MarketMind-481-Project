@@ -552,11 +552,14 @@ def from_observation(row: evaluation.Observation) -> ContextRecord:
         raise ContextError(f"no valid forecast is available in the logged row: {REASONS[reason]}")
 
     quotes = []
+    # Timing of the market read, checked per ask; paired evaluation's both-asks rule does not apply here.
+    market_pregame = (row.market_observed_at is not None and row.market_observed_at < row.tipoff
+                      and row._ordered(row.market_observed_at))
     if row.match_state == MatchState.MATCHED.value:
         for code, ticker, ask in ((row.away_code, row.away_ticker, row.away_ask_cents),
                                   (row.home_code, row.home_ticker, row.home_ask_cents)):
             event_url = approved_kalshi_url(row.market_source_url)
-            if (ask is None or ticker is None or not row.is_pregame_market
+            if (ask is None or ticker is None or not market_pregame
                     or not contract_belongs(ticker, code, event_url, row.schedule_date.isoformat(),
                                             row.away_code, row.home_code)):
                 missing.append(_missing(f"quote.{code}", "no_validated_ask"))

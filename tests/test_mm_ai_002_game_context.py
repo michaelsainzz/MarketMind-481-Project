@@ -654,6 +654,16 @@ class ReviewRoundSixTest(unittest.TestCase):
         with self.assertRaises(gc.ContextError):
             gc.validate(gc.ContextRecord.from_envelope(good))
 
+    def test_one_sided_logged_market_keeps_its_valid_ask(self):
+        row = replace(self.row(), away_ticker=None, away_ask_cents=None)
+        self.assertFalse(row.is_pregame_market)  # paired evaluation needs both asks; context does not
+        envelope = gc.from_observation(row).envelope
+        self.assertEqual([(q["team"], q["ask_cents"], q["label"]) for q in envelope["quotes"]],
+                         [("CLE", "55", "historical_only")])
+        self.assertEqual(missing_reasons(envelope)["quote.IND"], "no_validated_ask")
+        late = gc.from_observation(replace(row, market_observed_at=GAME.tipoff)).envelope
+        self.assertEqual(late["quotes"], [])
+
     def test_legacy_rows_report_their_recorded_feature_reason(self):
         record = gc.from_observation(self.row())
         self.assertEqual(gc.verified_contributions(record), (None, "not_in_observation_log"))
