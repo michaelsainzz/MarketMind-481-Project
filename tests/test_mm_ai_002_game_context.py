@@ -631,6 +631,34 @@ class ReviewRoundFourTest(unittest.TestCase):
             gc.validate(tampered)
 
 
+class ReviewRoundSixTest(unittest.TestCase):
+    """Codex round-6 findings on 903fb88."""
+
+    def row(self):
+        with TemporaryDirectory() as directory:
+            log = Path(directory) / "observations.csv"
+            run("snapshot", "--replay", "--log", str(log))
+            return evaluation.read_observations(log)[0]
+
+    def test_logged_ask_from_another_game_is_not_kept(self):
+        other_day = MATCHUP.quotes["IND"].ticker.replace("26DEC01", "26DEC02")
+        envelope = gc.from_observation(replace(self.row(), market_source_url=None, away_ticker=other_day)).envelope
+        self.assertEqual([q["team"] for q in envelope["quotes"]], ["CLE"])
+        self.assertEqual(missing_reasons(envelope)["quote.IND"], "no_validated_ask")
+        self.assertNotIn(other_day, json.dumps(envelope))
+        good = gc.from_observation(replace(self.row(), market_source_url=None)).envelope
+
+        def other_game(e):
+            by_id(e["quotes"], "quote.IND")["ticker"] = other_day
+        other_game(good)
+        with self.assertRaises(gc.ContextError):
+            gc.validate(gc.ContextRecord.from_envelope(good))
+
+    def test_legacy_rows_report_their_recorded_feature_reason(self):
+        record = gc.from_observation(self.row())
+        self.assertEqual(gc.verified_contributions(record), (None, "not_in_observation_log"))
+
+
 class LegacyObservationTest(unittest.TestCase):
     def rows(self):
         with TemporaryDirectory() as directory:

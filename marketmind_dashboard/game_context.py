@@ -244,15 +244,15 @@ def approved_kalshi_url(url: object) -> str | None:
 
 def contract_belongs(ticker: object, team: str, event_url: str | None, game_date: str,
                      away: str, home: str) -> bool:
-    """The YES contract ticker is ``<event>-<team>`` and the event names this game's date and teams."""
+    """The YES contract ticker is ``<event>-<team>``, the event names this game's date and teams,
+    and a known event URL names the same event. Without a URL the ask is never comparable (caller)."""
     if not isinstance(ticker, str) or not ticker.endswith(f"-{team}"):
         return False
-    if event_url is None:
-        return True  # provenance unknown: never comparable, checked by the caller
-    event = event_url.rsplit("/", 1)[-1]
+    event = ticker[:-len(team) - 1]
     parsed = parse_event_ticker(event)
-    return (parsed is not None and ticker == f"{event}-{team}"
-            and (parsed[0].isoformat(), parsed[1], parsed[2]) == (game_date, away, home))
+    if parsed is None or (parsed[0].isoformat(), parsed[1], parsed[2]) != (game_date, away, home):
+        return False
+    return event_url is None or event_url.rsplit("/", 1)[-1] == event
 
 
 @lru_cache(maxsize=1)
@@ -555,12 +555,15 @@ def from_observation(row: evaluation.Observation) -> ContextRecord:
     if row.match_state == MatchState.MATCHED.value:
         for code, ticker, ask in ((row.away_code, row.away_ticker, row.away_ask_cents),
                                   (row.home_code, row.home_ticker, row.home_ask_cents)):
-            if ask is None or ticker is None or not row.is_pregame_market:
+            event_url = approved_kalshi_url(row.market_source_url)
+            if (ask is None or ticker is None or not row.is_pregame_market
+                    or not contract_belongs(ticker, code, event_url, row.schedule_date.isoformat(),
+                                            row.away_code, row.home_code)):
                 missing.append(_missing(f"quote.{code}", "no_validated_ask"))
                 continue
             quotes.append({"id": f"quote.{code}", "team": code, "ticker": ticker, "ask_cents": _number(ask),
                            "unit": "cents", "observed_at": _stamp(row.market_observed_at),
-                           "source_url": approved_kalshi_url(row.market_source_url),
+                           "source_url": event_url,
                            "status": None, "comparable": False,
                            "label": "historical_only", "reason": "quote_status_not_logged", "age_seconds": None})
     else:
@@ -894,7 +897,10 @@ def verified_contributions(record: ContextRecord) -> tuple[dict | None, str | No
     block = envelope["contributions"]
     if block is None:
         reasons = {item["field"]: item["reason"] for item in envelope["missing"]}
-        return None, reasons.get("contributions.experimental", reasons.get("forecast.experimental"))
+        for field in ("contributions.experimental", "forecast.experimental", "features.experimental"):
+            if field in reasons:
+                return None, reasons[field]
+        return None, None
     frozen = reviewed_frozen()
     if frozen is None:
         return None, "experimental_model_not_loaded"
