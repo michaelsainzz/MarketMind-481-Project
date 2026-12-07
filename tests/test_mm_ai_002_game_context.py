@@ -606,7 +606,9 @@ class ReviewRoundFourTest(unittest.TestCase):
 
     def test_missing_freeze_keeps_the_record_but_withholds_contributions(self):
         record = replay_record()
-        self.assertEqual(gc.verified_contributions(record), record.envelope["contributions"])
+        self.assertEqual(gc.verified_contributions(record), (record.envelope["contributions"], None))
+        partial = replay_record(experimental=None, frozen=None)
+        self.assertEqual(gc.verified_contributions(partial), (None, "experimental_unavailable"))
         final, _ = gc.resolve_final(record, [synthetic_final()])
         with TemporaryDirectory() as directory:
             root = Path(directory)
@@ -615,7 +617,7 @@ class ReviewRoundFourTest(unittest.TestCase):
             with patch.object(gc, "reviewed_frozen", return_value=None):
                 self.assertEqual(gc.load_snapshot(path), record)
                 self.assertEqual(gc.load_final(final_path), final)
-                self.assertIsNone(gc.verified_contributions(record))
+                self.assertEqual(gc.verified_contributions(record), (None, "experimental_model_not_loaded"))
                 self.assertEqual(gc.saved_snapshots(root, GAME.game_id, "replay"), ([record], 0))
 
         def bump(e):
@@ -624,7 +626,7 @@ class ReviewRoundFourTest(unittest.TestCase):
         bump(envelope)
         with patch.object(gc, "reviewed_frozen", return_value=None):
             tampered = gc.validate(gc.ContextRecord.from_envelope(envelope))  # arithmetic alone cannot see this
-            self.assertIsNone(gc.verified_contributions(tampered))
+            self.assertEqual(gc.verified_contributions(tampered), (None, "experimental_model_not_loaded"))
         with self.assertRaises(gc.ContextError):
             gc.validate(tampered)
 

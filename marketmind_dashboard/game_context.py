@@ -882,22 +882,26 @@ def _validate_final(envelope: dict) -> None:
         _decimal(item["brier"], Decimal(0), Decimal(1), "Brier error")
 
 
-def verified_contributions(record: ContextRecord) -> dict | None:
-    """The contribution block only when the reviewed freeze reproduces it from the saved inputs.
+def verified_contributions(record: ContextRecord) -> tuple[dict | None, str | None]:
+    """``(block, None)`` when the reviewed freeze reproduces the saved contributions, else ``(None, reason)``.
 
-    Consumers (MM-AI-003) must use this rather than ``envelope["contributions"]``:
-    without the freeze a record still validates on arithmetic alone, but its
-    contributions are not re-verified and are withheld here.
+    Consumers (MM-AI-003) must use this rather than ``envelope["contributions"]``.
+    Without the freeze a record still validates on arithmetic alone, but its
+    contributions are withheld with ``experimental_model_not_loaded``. A record
+    without contributions returns the reason it recorded (``None`` if none applies).
     """
     envelope = validate(record).envelope
     block = envelope["contributions"]
+    if block is None:
+        reasons = {item["field"]: item["reason"] for item in envelope["missing"]}
+        return None, reasons.get("contributions.experimental", reasons.get("forecast.experimental"))
     frozen = reviewed_frozen()
-    if block is None or frozen is None:
-        return None
+    if frozen is None:
+        return None, "experimental_model_not_loaded"
     pilot = next(item for item in envelope["forecasts"] if item["model"] == EXPERIMENTAL)
     values = {item["input"]: item["value"] for item in envelope["features"]}
     expected = feature_contributions(frozen, values, Decimal(pilot["home_win_probability"]))
-    return block if block == expected else None
+    return (block, None) if block == expected else (None, "contribution_check_failed")
 
 
 def validate(record: ContextRecord) -> ContextRecord:
