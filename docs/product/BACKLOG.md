@@ -69,6 +69,18 @@ dependent stories approach readiness.
 | [MM-908-A](../tasks/MM-908-A.md) / 1 | As a dashboard user, I can compare each model's probability with the matched Kalshi YES ask and see when neither eligible contract shows positive estimated gross edge. | December 4 assignment. MM-908 reviewed merge, NBA/Kalshi pregame matcher and the private MM-902 freeze for verification. | Claude / P1 / Complete in [PR #23](https://github.com/michaelsainzz/MarketMind-481-Project/pull/23), with replay and public pregame verification |
 | [MM-908-B](../tasks/MM-908-B.md) / 1 | Enter a paper budget and compare what each NBA winner contract would cost, pay out, or lose. | MM-908-A market matching and freshness. First step toward a paper-money test. | Claude / P1 / Complete in [PR #25](https://github.com/michaelsainzz/MarketMind-481-Project/pull/25), Codex-accepted |
 
+## Phase 1.5 — Automated Game Recap & Insight Generator
+
+Approved December 7; see [plan](PHASE-1-5.md). All tasks owned by Michael Sainz; no implementation yet.
+
+| Task | Assignment | Rough effort | Dependencies | State |
+| --- | --- | --- | --- | --- |
+| [MM-AI-001 — Local LLM integration](../tasks/MM-AI-001.md) | Install Ollama on the development machine, configure Qwen 3.5 9B and implement a Python client with bounded requests and error handling. | 30–45 min | Python 3.11+ | Ready |
+| [MM-AI-002 — Game context builder](../tasks/MM-AI-002.md) | Aggregate Elo, experimental logistic forecasts, eligible market prices and available feature contributions into versioned JSON. | 45–60 min | NBA-003, NBA-006 and MM-908 | Ready |
+| [MM-AI-003 — Insight generation](../tasks/MM-AI-003.md) | Create pregame and postgame prompts, structured responses and factual grounding rules. | 45–60 min | MM-AI-001 and MM-AI-002 | Planned |
+| [MM-AI-004 — Dashboard integration](../tasks/MM-AI-004.md) | Display, generate and cache pregame insights and final recaps in the existing game dashboard. | 30–45 min | MM-AI-002 and MM-AI-003 | Planned |
+| [MM-AI-005 — Quality assurance](../tasks/MM-AI-005.md) | Test upcoming and completed games, numerical accuracy, hallucinations and missing-data handling end to end. | 30–60 min | MM-AI-001 through MM-AI-004 | Planned |
+
 ## Pre-Phase 2 carry-over
 
 Phase 1 evidence moved to [Pre-Phase 2](PRE-PHASE-2.md) on December 5,
