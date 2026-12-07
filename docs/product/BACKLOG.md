@@ -69,6 +69,16 @@ dependent stories approach readiness.
 | [MM-908-A](../tasks/MM-908-A.md) / 1 | As a dashboard user, I can compare each model's probability with the matched Kalshi YES ask and see when neither eligible contract shows positive estimated gross edge. | December 4 assignment. MM-908 reviewed merge, NBA/Kalshi pregame matcher and the private MM-902 freeze for verification. | Claude / P1 / Complete in [PR #23](https://github.com/michaelsainzz/MarketMind-481-Project/pull/23), with replay and public pregame verification |
 | [MM-908-B](../tasks/MM-908-B.md) / 1 | Enter a paper budget and compare what each NBA winner contract would cost, pay out, or lose. | MM-908-A market matching and freshness. First step toward a paper-money test. | Claude / P1 / Complete in [PR #25](https://github.com/michaelsainzz/MarketMind-481-Project/pull/25), Codex-accepted |
 
+## Phase 1.5 — Automated Game Recap & Insight Generator
+
+Approved December 7; see [plan](PHASE-1-5.md). All tasks owned by Michael Sainz; no implementation yet.
+
+| ID / phase | User outcome | Dependencies | Owner / priority / state |
+| --- | --- | --- | --- |
+| [MM-912](../tasks/MM-912.md) / 1.5 | Revisit immutable pregame evidence and verified outcome | NBA-003/006, MM-908 | Michael Sainz / P0 / Ready |
+| [MM-913](../tasks/MM-913.md) / 1.5 | Read grounded local explanations with safe fallback | MM-912 | Michael Sainz / P0 / Planned |
+| [MM-914](../tasks/MM-914.md) / 1.5 | View pregame insights and final recap in dashboard | MM-912/913 | Michael Sainz / P1 / Planned |
+
 ## Pre-Phase 2 carry-over
 
 Phase 1 evidence moved to [Pre-Phase 2](PRE-PHASE-2.md) on December 5,
