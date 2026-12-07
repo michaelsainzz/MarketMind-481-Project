@@ -505,6 +505,80 @@ class ReviewRoundTwoTest(unittest.TestCase):
         self.assertEqual(missing_reasons(envelope)["quote.IND"], "quote_after_decision_time")
 
 
+class ReviewRoundThreeTest(unittest.TestCase):
+    """Codex round-3 findings on 7b8fb34."""
+
+    def rejects(self, mutate, record=None):
+        envelope = (record or replay_record()).envelope
+        mutate(envelope)
+        with self.assertRaises(gc.ContextError):
+            gc.validate(gc.ContextRecord.from_envelope(envelope))
+
+    def test_each_ask_is_bound_to_this_games_contract(self):
+        other = MATCHUP.quotes["CLE"].ticker
+        self.rejects(lambda e: by_id(e["quotes"], "quote.IND").update(ticker=other))
+        self.rejects(lambda e: by_id(e["quotes"], "quote.IND").update(source_url=None))
+        wrong_event = MATCHUP.event.source.url.replace("26DEC01", "26DEC02")
+
+        def other_event(e):
+            for quote in e["quotes"]:
+                quote["source_url"] = wrong_event
+                quote["ticker"] = quote["ticker"].replace("26DEC01", "26DEC02")
+        self.rejects(other_event)
+        swapped = replace(MATCHUP.quotes["IND"], ticker=other)
+        with self.assertRaisesRegex(gc.ContextError, "contract"):
+            replay_record(matchup=replace(MATCHUP, quotes={**MATCHUP.quotes, "IND": swapped}))
+
+    def test_ask_without_event_provenance_still_names_its_own_team(self):
+        with TemporaryDirectory() as directory:
+            log = Path(directory) / "observations.csv"
+            run("snapshot", "--replay", "--log", str(log))
+            row = evaluation.read_observations(log)[0]
+        legacy = gc.from_observation(replace(row, market_source_url=None))
+        self.assertTrue(all(q["source_url"] is None for q in legacy.envelope["quotes"]))
+
+        def swap(e):
+            by_id(e["quotes"], "quote.IND")["ticker"] = MATCHUP.quotes["CLE"].ticker
+        self.rejects(swap, legacy)
+
+    def test_contributions_are_recomputed_from_the_raw_values(self):
+        def bump(e):
+            by_id(e["features"], "feature.experimental.elo_home_log_odds")["value"] += 1
+        self.rejects(bump)
+
+        def consistent_but_wrong(e):
+            item = e["contributions"]["items"][1]
+            item["standardized_value"] += 1
+            delta = item["coefficient"]
+            item["home_log_odds"] = item["standardized_value"] * item["coefficient"]
+            e["contributions"]["intercept"] -= delta  # keeps the sum and the probability
+        self.rejects(consistent_but_wrong)
+
+    def test_final_is_rederived_from_its_snapshot_on_save_and_load(self):
+        record = replay_record()
+        final, _ = gc.resolve_final(record, [synthetic_final()])  # IND 101, CLE 99
+        tampers = (
+            lambda e: e["final"].update(winner="CLE"),
+            lambda e: e["final"].update(observed_at=GAME.tipoff.isoformat()),
+            lambda e: e["results"][0].update(brier="0", winner_probability="1"),
+            lambda e: e["results"].pop(),
+        )
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            gc.save_snapshot(root, record)
+            for tamper in tampers:
+                envelope = final.envelope
+                tamper(envelope)
+                altered = gc.ContextRecord.from_envelope(envelope)
+                with self.assertRaises(gc.ContextError):
+                    gc.save_final(root, altered)
+                path = root / GAME.game_id / "replay" / f"{record.sha256}.final.json"
+                path.write_text(json.dumps({"sha256": altered.sha256, "envelope": envelope}), encoding="utf-8")
+                with self.assertRaises(gc.ContextError):
+                    gc.load_final(path)
+            self.assertEqual(gc.load_final(gc.save_final(root, final)), final)
+
+
 class LegacyObservationTest(unittest.TestCase):
     def rows(self):
         with TemporaryDirectory() as directory:

@@ -34,6 +34,7 @@ written atomically; a final resolution sits beside it as ``<sha>.final.json``.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import lru_cache
 from datetime import datetime, timezone
 from decimal import Decimal
 import hashlib
@@ -47,6 +48,7 @@ from typing import Iterable, Mapping, Sequence
 from urllib.parse import urlsplit, urlunsplit
 
 from . import elo, evaluation, experimental as stat, kalshi, market_comparison as mc, nba
+from .matching import parse_event_ticker
 from .models import NBA_FINAL, DataError, Forecast, Game, Matchup, MatchState
 from .statistical_model import _prepare, _sigmoid
 
@@ -238,6 +240,30 @@ def approved_kalshi_url(url: object) -> str | None:
     if parts is None or parts[0] != KALSHI_HOST or not _KALSHI_EVENT_PATH.fullmatch(parts[1]):
         return None
     return urlunsplit(("https", *parts, "", ""))
+
+
+def contract_belongs(ticker: object, team: str, event_url: str | None, game_date: str,
+                     away: str, home: str) -> bool:
+    """The YES contract ticker is ``<event>-<team>`` and the event names this game's date and teams."""
+    if not isinstance(ticker, str) or not ticker.endswith(f"-{team}"):
+        return False
+    if event_url is None:
+        return True  # provenance unknown: never comparable, checked by the caller
+    event = event_url.rsplit("/", 1)[-1]
+    parsed = parse_event_ticker(event)
+    return (parsed is not None and ticker == f"{event}-{team}"
+            and (parsed[0].isoformat(), parsed[1], parsed[2]) == (game_date, away, home))
+
+
+@lru_cache(maxsize=1)
+def _reviewed_frozen_cached(location: str) -> stat.FrozenModel | None:
+    model, _ = stat.configured_model({stat.ARTIFACT_ENV: location}) if location else (None, None)
+    return model
+
+
+def reviewed_frozen() -> stat.FrozenModel | None:
+    """The reviewed MM-902 freeze used to re-verify saved contributions, or ``None``."""
+    return _reviewed_frozen_cached(stat.artifact_location())
 
 
 def _source_url(url: object, approve, what: str) -> str:
@@ -445,6 +471,9 @@ def build_pregame(
     if matched:
         event_url = (_source_url(matchup.event.source.url, approved_kalshi_url, "Kalshi event")
                      if matchup.event is not None else None)
+        for code, quote in quotes.items():
+            if not contract_belongs(quote.ticker, code, event_url, game.schedule_date.isoformat(), away, home):
+                raise ContextError("an ask does not belong to this game's Kalshi contract")
         quote_items, edges, quote_missing = _quotes_and_edges(
             game, comparison, event_url, True, "decision_time_invalid" if invalid_clock else None)
         missing.extend(quote_missing)
@@ -483,7 +512,7 @@ def build_pregame(
         "edges": edges,
         "missing": missing,
     }
-    return ContextRecord.from_envelope(envelope)
+    return validate(ContextRecord.from_envelope(envelope))
 
 
 # --- Legacy observation rows ----------------------------------------------------
@@ -564,7 +593,7 @@ def from_observation(row: evaluation.Observation) -> ContextRecord:
         "edges": [],
         "missing": missing,
     }
-    return ContextRecord.from_envelope(envelope)
+    return validate(ContextRecord.from_envelope(envelope))
 
 
 # --- Validation and persistence -------------------------------------------------
@@ -762,6 +791,10 @@ def _validate_pregame(envelope: dict) -> None:
         logit = _float(block["logit"], "logit")
         _require(logit == _float(block["intercept"], "intercept") + fsum(terms), "contributions do not sum to the logit")
         _require(Decimal(f"{_sigmoid(logit):.8f}") == pilot["home"], "the logit does not reproduce the forecast")
+        frozen = reviewed_frozen()
+        _require(frozen is not None, "the reviewed freeze is unavailable to verify contributions")
+        _require(block == feature_contributions(frozen, values, pilot["home"]),
+                 "contributions do not match the reviewed freeze applied to the saved inputs")
 
     gap = envelope["model_gap"]
     _require((gap is not None) == (pilot is not None and not from_log), "model gap does not match the forecasts")
@@ -783,6 +816,8 @@ def _validate_pregame(envelope: dict) -> None:
                  "unapproved market source")
         _require(quote["status"] is None or (isinstance(quote["status"], str) and _STATUS.fullmatch(quote["status"])),
                  "invalid quote status")
+        _require(contract_belongs(quote["ticker"], team, quote["source_url"], game["schedule_date"], away_code,
+                                  home_code), "an ask does not belong to this game's contract")
         seen = _parse_stamp(quote["observed_at"], "quote observed_at")
         _require(seen < tipoff and (decision is None or seen <= decision) and (not live or seen <= recorded_at),
                  "an ask was observed after the decision time")
@@ -795,7 +830,8 @@ def _validate_pregame(envelope: dict) -> None:
             _require(decision is not None and type(age) is int and age == int((decision - seen).total_seconds()),
                      "ask age does not match the decision time")
         if quote["comparable"]:
-            _require(not from_log and decision is not None and quote["status"] == "active" and age is not None
+            _require(not from_log and quote["source_url"] is not None and decision is not None
+                     and quote["status"] == "active" and age is not None
                      and decision - seen <= mc.WINDOW, "a comparable ask fails the timing window")
         quotes[team] = {"ask": ask, "seen": seen, "comparable": quote["comparable"]}
 
@@ -1027,9 +1063,27 @@ def resolve_final(record: ContextRecord, games: Iterable[Game], *,
 
     home_won = final.home_score > final.away_score
     winner = final.home.code if home_won else final.away.code
+    results = _results(envelope["forecasts"], home_won, winner)
+    body = {
+        "schema_version": FINAL_SCHEMA_VERSION,
+        "kind": "final",
+        "mode": envelope["mode"],
+        "game_id": game["game_id"],
+        "pregame_sha256": record.sha256,
+        "final": {"id": "final", "status": "final", "winner": winner,
+                  "home_score": final.home_score, "away_score": final.away_score,
+                  "source_url": final_url, "observed_at": _stamp(final.source.observed_at)},
+        "results": results,
+    }
+    record_final = validate(ContextRecord.from_envelope(body))
+    _check_final(record_final, record)
+    return record_final, None
+
+
+def _results(forecasts: Sequence[Mapping], home_won: bool, winner: str) -> list[dict]:
     outcome = Decimal(1 if home_won else 0)
     results = []
-    for item in envelope["forecasts"]:
+    for item in forecasts:
         home_probability = Decimal(item["home_win_probability"])
         favorite = item["favorite"]
         results.append({
@@ -1042,18 +1096,23 @@ def resolve_final(record: ContextRecord, games: Iterable[Game], *,
             "winner_probability": _number(home_probability if home_won else Decimal(1) - home_probability),
             "brier": _number((home_probability - outcome) ** 2),
         })
-    body = {
-        "schema_version": FINAL_SCHEMA_VERSION,
-        "kind": "final",
-        "mode": envelope["mode"],
-        "game_id": game["game_id"],
-        "pregame_sha256": record.sha256,
-        "final": {"id": "final", "status": "final", "winner": winner,
-                  "home_score": final.home_score, "away_score": final.away_score,
-                  "source_url": final_url, "observed_at": _stamp(final.source.observed_at)},
-        "results": results,
-    }
-    return ContextRecord.from_envelope(body), None
+    return results
+
+
+def _check_final(final: ContextRecord, snapshot: ContextRecord) -> None:
+    """The final must follow from its snapshot: identity, winner, timing and every result row."""
+    body, envelope = final.envelope, snapshot.envelope
+    game = envelope["game"]
+    _require(body["pregame_sha256"] == snapshot.sha256 and body["game_id"] == game["game_id"]
+             and body["mode"] == envelope["mode"], "the final does not match its saved snapshot")
+    result = body["final"]
+    home_won = result["home_score"] > result["away_score"]
+    winner = game["home"]["code"] if home_won else game["away"]["code"]
+    _require(result["winner"] == winner, "the final winner does not follow from the score")
+    _require(_parse_stamp(result["observed_at"], "final observed_at") > _parse_stamp(game["tipoff"], "tipoff"),
+             "the final was observed at or before tipoff")
+    _require(body["results"] == _results(envelope["forecasts"], home_won, winner),
+             "the final results do not follow from the saved forecasts")
 
 
 def save_final(root: Path, final: ContextRecord) -> Path:
@@ -1064,8 +1123,7 @@ def save_final(root: Path, final: ContextRecord) -> Path:
         raise ContextError("only final records are saved as finals")
     directory = _directory(root, envelope["game_id"], envelope["mode"])
     snapshot = load_snapshot(directory / f"{envelope['pregame_sha256']}.json")
-    if snapshot.game_id != envelope["game_id"] or snapshot.mode != envelope["mode"]:
-        raise ContextError("the final does not match its saved snapshot")
+    _check_final(final, snapshot)
     path = _no_link(directory / f"{envelope['pregame_sha256']}.final.json")
     _write_atomic(path, _stored(final))
     return path
@@ -1077,4 +1135,5 @@ def load_final(path: Path) -> ContextRecord:
         raise ContextError("the file is not a final record")
     if Path(path).name != f"{record.envelope['pregame_sha256']}.final.json":
         raise ContextError("the final file name does not match its snapshot hash")
+    _check_final(record, load_snapshot(Path(path).with_name(f"{record.envelope['pregame_sha256']}.json")))
     return record
