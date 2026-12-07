@@ -45,6 +45,16 @@ A fresh clone now runs the full demo, including the experimental panel and
 Live today, after `pip install -r requirements-dashboard.txt`. See the
 December 4 decision on shipping the reviewed coefficients.
 
+## Phase 1.5 build queue (Approved, plan only — December 7)
+
+[Automated Game Recap & Insight Generator](product/PHASE-1-5.md) is a bounded optional explanation layer; Michael Sainz owns every task. Phase 0 release and deferred Pre-Phase 2 remain unchanged.
+
+| Task | Outcome | Dependencies | State |
+| --- | --- | --- | --- |
+| [MM-912](tasks/MM-912.md) | Immutable as-of recap evidence and verified final join | NBA-003/006, MM-908 | Ready for tasking |
+| [MM-913](tasks/MM-913.md) | Local Ollama grounded recap, validation and cache | MM-912 | Planned; local model smoke pending |
+| [MM-914](tasks/MM-914.md) | Dashboard integration, regression and evidence | MM-912/913 | Planned |
+
 ## Pre-Phase 2 queue (Deferred)
 
 [Pre-Phase 2](product/PRE-PHASE-2.md) holds the Phase 1 evidence that
