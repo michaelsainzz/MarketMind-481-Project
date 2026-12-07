@@ -36,6 +36,7 @@ from marketmind_dashboard.local_llm import (  # noqa: E402
     LocalLLMConfigError,
     ModelDetails,
     OllamaClient,
+    same_model_tag,
 )
 
 
@@ -109,13 +110,9 @@ def check_answer(data: dict) -> dict:
     return checks
 
 
-def _with_tag(name: str) -> str:
-    return name if ":" in name.rsplit("/", 1)[-1] else name + ":latest"
-
-
 def model_matches(reported, installed_name: str) -> bool:
     """The server-reported model is the installed tag (``name`` and ``name:latest`` are one tag)."""
-    return isinstance(reported, str) and bool(reported) and _with_tag(reported) == _with_tag(installed_name)
+    return same_model_tag(reported, installed_name)
 
 
 def identity_verified(version, installed, details) -> bool:

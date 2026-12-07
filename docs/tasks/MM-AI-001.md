@@ -4,7 +4,7 @@
 
 | Owner | Priority | State | Rough effort | Dependencies |
 | --- | --- | --- | --- | --- |
-| Michael Sainz | P0 | In review | 30–45 min | Python 3.11+ |
+| Michael Sainz | P0 | Accepted — [PR #32](https://github.com/michaelsainzz/MarketMind-481-Project/pull/32), awaiting merge | 30–45 min | Python 3.11+ |
 
 ## Codex assignment
 
@@ -104,7 +104,7 @@ No hardware or access blocker: the 9B model fits on this 16 GB M4, but leaves li
 
 ## Task record
 
-- Task ID / issue / PR: MM-AI-001 / — / PR pending
+- Task ID / issue / PR: MM-AI-001 / — / [PR #32](https://github.com/michaelsainzz/MarketMind-481-Project/pull/32)
 - Human owner: Michael Sainz
 - Goal: install a local model and hand off a bounded, typed local LLM client for MM-AI-003.
 - Acceptance criteria (declared before coding): the checks above, plus codex's scoping (loopback normalization, no proxies, zero requests at import/construction/disabled, fallback only on missing model, response size and deadline bounds).
@@ -112,16 +112,16 @@ No hardware or access blocker: the 9B model fits on this 16 GB M4, but leaves li
 - Starting commit: `e47defb` (main after PR #31).
 - Assigned branch / worktree: `feat/mm-ai-001-local-llm` / `MarketMind-mm-ai-001`.
 - Scope and constraints: no prompts, evidence envelope, caching or dashboard wiring (MM-AI-002–004). No new Python dependency. `app.py` unchanged.
-- Start / end time: about 13:15–13:45 PST, December 7 (approximate, from session file times). Includes a 7.6 GB model download (about 12 min).
-- Elapsed / human review time: about 30 min elapsed; human review pending.
-- Human interventions and corrections: Michael asked for the install and implementation; no corrections yet.
-- Changes: `marketmind_dashboard/local_llm.py` (client), `tests/test_mm_ai_001_local_llm.py` (93 tests), `scripts/local_llm_smoke.py` (real smoke), `.env.example`, README, this record, STATUS/BACKLOG/PHASE-1-5 state, DECISIONS entry.
-- Checks actually run, exit status, evidence: `python -m unittest tests.test_mm_ai_001_local_llm` (93 tests, OK, three consecutive runs); full `python -m unittest discover -s tests` (370 tests, OK, exit 0); `python scripts/check_repo.py` (PASS, exit 0); `git diff --check` (clean); the real smoke above (exit 0, four times; the round-2 revision ran warm at 1.73–2.30 s, 24–26 output tokens/s, with `identity_verified` and every `model_matches_installed` true); mutation spot checks (removing the loopback guard, truncation check, missing-model-only fallback, NaN rejection or smoke answer checks each made tests fail).
-- Independent reviewer and findings: Codex CLI 0.167.0 (read-only), round 1 on `bb2b06c`: REQUEST CHANGES, with 2 High (deadline not absolute across headers and chunk framing; fallback on loose 404 wording and acceptance of short bodies), 4 Medium (malformed endpoints raising `ValueError`; `1e999`, nesting and huge timings escaping typed failures; smoke checks that could pass a reversed summary or failed identity; redirect body read before classification) and 1 Low (missing reported model silently replaced). Fixes in `0335f4e` came with 25 new tests, each of which failed first. Round 2 on `0335f4e`: REQUEST CHANGES. Codex resolved the JSON, redirect-body and reported-model findings. It reopened the framing gap (a chunked body missing its final blank line, conflicting or non-decimal `Content-Length`), a race between completion and the watchdog, endpoint matching (Unicode `ſ` case-folding and control characters removed by `urlsplit`), and the smoke checks (a negated summary still passed, and the reported model was not tied to the installed tag). All were fixed test-first, with 12 new tests that failed first: strict framing with a trailer cap, a lock-based `_Deadline` tested in both orderings with a controlled clock, ASCII-only matching with control characters rejected before parsing, and reversal-word and model-match smoke checks. Round 3: pending.
-- Rework cycles / first-candidate accepted: two rework cycles so far; neither earlier candidate was accepted.
-- Outcome: pending.
+- Start / end time: about 13:15–14:30 PST, December 7 (approximate, from session file times). Includes a 7.6 GB model download (about 12 min) and three review rounds.
+- Elapsed / human review time: about 75 min elapsed; human review pending.
+- Human interventions and corrections: Michael asked for the install and implementation. Mid-task he asked whether the failing output meant a problem on his machine; it did not. The failures were the test-first steps for review fixes.
+- Changes: `marketmind_dashboard/local_llm.py` (client), `tests/test_mm_ai_001_local_llm.py` (96 tests), `scripts/local_llm_smoke.py` (real smoke), `.env.example`, README, this record, STATUS/BACKLOG/PHASE-1-5 state, DECISIONS entry.
+- Checks actually run, exit status, evidence: `python -m unittest tests.test_mm_ai_001_local_llm` (96 tests, OK, three consecutive runs); full `python -m unittest discover -s tests` (373 tests, OK, exit 0); `python scripts/check_repo.py` (PASS, exit 0); `git diff --check` (clean); the real smoke above (exit 0, five times; the round-2 revision ran warm at 1.73–2.30 s, 24–26 output tokens/s, with `identity_verified` and every `model_matches_installed` true); mutation spot checks (removing the loopback guard, truncation check, missing-model-only fallback, NaN rejection or smoke answer checks each made tests fail).
+- Independent reviewer and findings: Codex CLI 0.167.0 (read-only), round 1 on `bb2b06c`: REQUEST CHANGES, with 2 High (deadline not absolute across headers and chunk framing; fallback on loose 404 wording and acceptance of short bodies), 4 Medium (malformed endpoints raising `ValueError`; `1e999`, nesting and huge timings escaping typed failures; smoke checks that could pass a reversed summary or failed identity; redirect body read before classification) and 1 Low (missing reported model silently replaced). Fixes in `0335f4e` came with 25 new tests, each of which failed first. Round 2 on `0335f4e`: REQUEST CHANGES. Codex resolved the JSON, redirect-body and reported-model findings. It reopened the framing gap (a chunked body missing its final blank line, conflicting or non-decimal `Content-Length`), a race between completion and the watchdog, endpoint matching (Unicode `ſ` case-folding and control characters removed by `urlsplit`), and the smoke checks (a negated summary still passed, and the reported model was not tied to the installed tag). All were fixed test-first, with 12 new tests that failed first: strict framing with a trailer cap, a lock-based `_Deadline` tested in both orderings with a controlled clock, ASCII-only matching with control characters rejected before parsing, and reversal-word and model-match smoke checks. Round 3 on `dcbbcbf`: ACCEPT. Two Low notes followed, both fixed test-first in the final commit: completion at or past the cutoff now times out even if the watchdog fires late, and an untagged name matches its `:latest` tag in `find_installed_model` and the smoke script.
+- Rework cycles / first-candidate accepted: Two rework cycles; the third candidate was accepted.
+- Outcome: accepted by independent review; merge pending Michael's go-ahead.
 - Cost / tokens: unknown.
-- Final commit / PR: pending.
+- Final commit / PR: the head of [PR #32](https://github.com/michaelsainzz/MarketMind-481-Project/pull/32) (see the PR for the final SHA).
 - Limitations / next step: the client does not validate output against the schema or evidence (MM-AI-003). The smoke is one synthetic prompt, not a quality evaluation; MM-AI-005 owns that. Latency is from one machine and depends on memory pressure. `ollama serve` must be started by hand. Ollama's `/api/show`, `/api/version` and error-format doc pages returned 404 when checked, so those response shapes come from the installed 0.40.21 server. Next: MM-AI-002 (Ready) can start; MM-AI-003 needs 001 and 002.
 
 ## Orchestration evidence

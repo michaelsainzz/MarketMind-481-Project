@@ -116,6 +116,17 @@ def _check_model_tag(value: Any, label: str) -> str:
     return value
 
 
+def same_model_tag(left: Any, right: Any) -> bool:
+    """True when two Ollama names are one tag; an untagged name means ``:latest``."""
+    if not isinstance(left, str) or not isinstance(right, str) or not left or not right:
+        return False
+
+    def tagged(name: str) -> str:
+        return name if ":" in name.rsplit("/", 1)[-1] else name + ":latest"
+
+    return tagged(left) == tagged(right)
+
+
 def parse_loopback_endpoint(endpoint: str) -> tuple[str, int]:
     """Return the ``(host, port)`` to connect to, or raise for anything not loopback HTTP.
 
@@ -336,7 +347,8 @@ class _Deadline:
 
     Completion and expiry are mutually exclusive: whichever claims the lock first
     wins. After :meth:`complete`, a late watchdog does nothing; after :meth:`expire`,
-    completion raises :class:`TransportTimeout`.
+    or at or past the cutoff even if the watchdog has not run yet, completion
+    raises :class:`TransportTimeout`.
     """
 
     def __init__(self, seconds: float, *, clock: Callable[[], float] = time.monotonic):
@@ -376,8 +388,10 @@ class _Deadline:
             self.on_expire()
 
     def complete(self) -> None:
+        """Mark the response complete; called right after its last required read."""
         with self._lock:
-            if self._state == "expired":
+            if self._state == "expired" or self._clock() >= self._end:
+                self._state = "expired"
                 raise self._timeout()
             self._state = "done"
 
@@ -700,7 +714,7 @@ class OllamaClient:
         if isinstance(models, GenerationFailure):
             return models
         for item in models:
-            if item.name == name:
+            if same_model_tag(item.name, name):
                 return item
         return GenerationFailure(FailureKind.MODEL_MISSING,
                                  f"Ollama does not have {name!r} installed", requested_model=name)

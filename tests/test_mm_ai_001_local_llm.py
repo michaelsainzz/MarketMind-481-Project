@@ -570,6 +570,19 @@ class IdentityLookupTest(unittest.TestCase):
         self.assertEqual(outcome.kind, FailureKind.INVALID_REQUEST)
         self.assertEqual(transport.requests, [])
 
+    def test_untagged_name_finds_the_latest_tag(self):
+        tags = {"models": [{"name": "qwen3.5:latest", "digest": "a" * 64}]}
+        transport = FakeTransport(ok(json.dumps(tags).encode()), ok(json.dumps(tags).encode()))
+        client = OllamaClient(enabled(), transport=transport)
+        self.assertEqual(client.find_installed_model("qwen3.5").name, "qwen3.5:latest")
+        self.assertEqual(client.find_installed_model("qwen3.5:9b").kind, FailureKind.MODEL_MISSING)
+
+    def test_same_model_tag(self):
+        self.assertTrue(local_llm.same_model_tag("qwen3.5", "qwen3.5:latest"))
+        self.assertTrue(local_llm.same_model_tag("library/qwen3.5:9b", "library/qwen3.5:9b"))
+        self.assertFalse(local_llm.same_model_tag("qwen3.5:4b", "qwen3.5:9b"))
+        self.assertFalse(local_llm.same_model_tag(None, "qwen3.5"))
+
     def test_version(self):
         transport = FakeTransport(ok(b'{"version": "0.40.21"}'))
         self.assertEqual(OllamaClient(enabled(), transport=transport).version(), "0.40.21")
@@ -629,6 +642,12 @@ class DeadlineTest(unittest.TestCase):
         d.expire()
         with self.assertRaises(TransportTimeout):
             d.remaining()
+
+    def test_completion_after_the_cutoff_is_a_timeout_even_if_the_watchdog_is_late(self):
+        d = self.deadline(5.0)
+        self.now += 5.0
+        with self.assertRaises(TransportTimeout):
+            d.complete()
 
     def test_expiry_runs_its_callback_once(self):
         d = self.deadline()
