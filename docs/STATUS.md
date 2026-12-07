@@ -49,11 +49,13 @@ December 4 decision on shipping the reviewed coefficients.
 
 [Automated Game Recap & Insight Generator](product/PHASE-1-5.md) is a bounded optional explanation layer; Michael Sainz owns every task. Phase 0 release and deferred Pre-Phase 2 remain unchanged.
 
-| Task | Outcome | Dependencies | State |
-| --- | --- | --- | --- |
-| [MM-912](tasks/MM-912.md) | Immutable as-of recap evidence and verified final join | NBA-003/006, MM-908 | Ready for tasking |
-| [MM-913](tasks/MM-913.md) | Local Ollama grounded recap, validation and cache | MM-912 | Planned; local model smoke pending |
-| [MM-914](tasks/MM-914.md) | Dashboard integration, regression and evidence | MM-912/913 | Planned |
+| Task | Assignment | Rough effort | Dependencies | State |
+| --- | --- | --- | --- | --- |
+| [MM-AI-001 — Local LLM integration](tasks/MM-AI-001.md) | Install Ollama on the development machine, configure Qwen 3.5 9B and implement a Python client with bounded requests and error handling. | 30–45 min | Python 3.11+ | Ready |
+| [MM-AI-002 — Game context builder](tasks/MM-AI-002.md) | Aggregate Elo, experimental logistic forecasts, eligible market prices and available feature contributions into versioned JSON. | 45–60 min | NBA-003, NBA-006 and MM-908 | Ready |
+| [MM-AI-003 — Insight generation](tasks/MM-AI-003.md) | Create pregame and postgame prompts, structured responses and factual grounding rules. | 45–60 min | MM-AI-001 and MM-AI-002 | Planned |
+| [MM-AI-004 — Dashboard integration](tasks/MM-AI-004.md) | Display, generate and cache pregame insights and final recaps in the existing game dashboard. | 30–45 min | MM-AI-002 and MM-AI-003 | Planned |
+| [MM-AI-005 — Quality assurance](tasks/MM-AI-005.md) | Test upcoming and completed games, numerical accuracy, hallucinations and missing-data handling end to end. | 30–60 min | MM-AI-001 through MM-AI-004 | Planned |
 
 ## Pre-Phase 2 queue (Deferred)
 

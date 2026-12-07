@@ -25,11 +25,13 @@ Main at 1948126381b23f3b5587df1bcc1f79596088050d (PR #30) has Phase 0/1 complete
 
 ## Build sequence (all Michael Sainz)
 
-| Task | Priority | State | Dependency |
-| --- | --- | --- | --- |
-| [MM-912](../tasks/MM-912.md) | P0 | Ready for tasking | NBA-003/006, MM-908 |
-| [MM-913](../tasks/MM-913.md) | P0 | Planned, depends on MM-912 | evidence contract; Ollama availability for real smoke |
-| [MM-914](../tasks/MM-914.md) | P1 | Planned, depends on MM-912/913 | validated adapter, snapshot/final join |
+| Task | Assignment | Rough effort | Dependencies | State |
+| --- | --- | --- | --- | --- |
+| [MM-AI-001 — Local LLM integration](../tasks/MM-AI-001.md) | Install Ollama on the development machine, configure Qwen 3.5 9B and implement a Python client with bounded requests and error handling. | 30–45 min | Python 3.11+ | Ready |
+| [MM-AI-002 — Game context builder](../tasks/MM-AI-002.md) | Aggregate Elo, experimental logistic forecasts, eligible market prices and available feature contributions into versioned JSON. | 45–60 min | NBA-003, NBA-006 and MM-908 | Ready |
+| [MM-AI-003 — Insight generation](../tasks/MM-AI-003.md) | Create pregame and postgame prompts, structured responses and factual grounding rules. | 45–60 min | MM-AI-001 and MM-AI-002 | Planned |
+| [MM-AI-004 — Dashboard integration](../tasks/MM-AI-004.md) | Display, generate and cache pregame insights and final recaps in the existing game dashboard. | 30–45 min | MM-AI-002 and MM-AI-003 | Planned |
+| [MM-AI-005 — Quality assurance](../tasks/MM-AI-005.md) | Test upcoming and completed games, numerical accuracy, hallucinations and missing-data handling end to end. | 30–60 min | MM-AI-001 through MM-AI-004 | Planned |
 
 Smallest end-to-end slice is one replay and one saved pregame/final pair. Work serially with focused branches and separate reviewer; confirm current main and overlapping app/log edits before starting each. No feature implementation or automatic installation authorized by this plan. If local model unavailable, mock/template work can proceed but real local inference remains unverified. No promised completion date.
 
