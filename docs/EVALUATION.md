@@ -127,3 +127,7 @@ remains MM-902's frozen holdout protocol. See [MM-908](tasks/MM-908.md).
 imports, workflow-copy consistency and Python syntax. Application tests and
 recorded live/replay checks provide separate product evidence. See
 [STATUS.md](STATUS.md) and the linked task records for revision-specific results.
+
+## Phase 1.5 recap evaluation (planned)
+
+See [Phase 1.5](product/PHASE-1-5.md). Evaluate factual grounding, cutoff integrity, fallback and cache behavior separately from forecast skill. Declare a small pregame/final/replay/failure sample, count supported and unsupported claims against evidence IDs, require zero unsupported accepted factual claims, and report missing-data abstentions, latency, cache hits and exact local model version or unknown. Compare template and LLM readability; do not claim prediction improvement. Save redacted reproducible examples, tests, limitations and independent review in MM-912–914.
