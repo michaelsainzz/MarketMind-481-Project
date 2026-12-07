@@ -396,6 +396,115 @@ class ReviewRegressionTest(unittest.TestCase):
                          (None, "final_observed_in_future"))
 
 
+class ReviewRoundTwoTest(unittest.TestCase):
+    """Codex round-2 findings on 295f677: saved values are recomputed, not trusted."""
+
+    def rejects(self, mutate, record=None):
+        envelope = (record or replay_record()).envelope
+        mutate(envelope)
+        with self.assertRaises(gc.ContextError):
+            gc.validate(gc.ContextRecord.from_envelope(envelope))
+
+    def test_free_text_and_provenance_values_are_closed(self):
+        for mutate in (
+            lambda e: e["forecasts"][0].update(label="Final 117-111"),
+            lambda e: e["forecasts"][0].update(model_version="nba-elo-v9"),
+            lambda e: e["forecasts"][1].update(freeze_id="0" * 64),
+            lambda e: e["features"][0].update(label="Final 117-111"),
+            lambda e: e["game"].update(source_url=None),
+            lambda e: e["history"].update(source_url=nba.SCOREBOARD_URL.replace("todays", "x")),
+            lambda e: e["missing"][0].update(field="Final 117-111"),
+            lambda e: e["quotes"][0].update(id="quote.CLE"),
+            lambda e: e["edges"][0].update(basis="after fees"),
+        ):
+            self.rejects(mutate)
+
+    def test_saved_numbers_and_eligibility_are_recomputed(self):
+        for mutate in (
+            lambda e: e["quotes"][0].update(age_seconds=500),
+            lambda e: e["quotes"][0].update(observed_at=(CUTOFF - timedelta(seconds=300)).isoformat()),
+            lambda e: e["quotes"][0].update(observed_at=(CUTOFF + timedelta(seconds=30)).isoformat()),
+            lambda e: e["quotes"][0].update(status="closed"),
+            lambda e: e["edges"][0].update(edge_pp="25"),
+            lambda e: e["model_gap"].update(home_pp="3"),
+            lambda e: e["contributions"]["items"][0].update(home_log_odds=1.0),
+            lambda e: e["forecasts"][0].update(favorite="IND"),
+            lambda e: e["features"][0].update(value=None),
+            lambda e: e.update(decision_time=None),
+        ):
+            self.rejects(mutate)
+
+    def test_intercept_and_window_are_checked_on_their_own(self):
+        def shift_intercept(e):
+            e["contributions"]["intercept"] += 0.5
+        self.rejects(shift_intercept)
+
+        def late_decision(e):
+            # Consistent age, ask within 120 s of the cutoff, but 140 s older than the decision time.
+            decision = CUTOFF + timedelta(seconds=200)
+            e["decision_time"] = decision.isoformat()
+            for quote in e["quotes"]:
+                quote["observed_at"] = (CUTOFF + timedelta(seconds=60)).isoformat()
+                quote["age_seconds"] = 140
+        self.rejects(late_decision)
+
+    def test_live_timestamps_are_ordered_in_saved_records(self):
+        record = live_record()
+        late = (CUTOFF + timedelta(minutes=5)).isoformat()
+        self.rejects(lambda e: e["history"].update(observed_at=late), record)
+        self.rejects(lambda e: e["game"].update(observed_at=late), record)
+        self.rejects(lambda e: e.update(recorded_at=(CUTOFF - timedelta(seconds=5)).isoformat()), record)
+
+    def test_malformed_values_raise_context_errors_and_do_not_stop_a_scan(self):
+        self.rejects(lambda e: e["missing"][0].update(reason=[]))
+        self.rejects(lambda e: e["quotes"][0].update(team={"x": 1}))
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            good = gc.save_snapshot(root, replay_record())
+            envelope = replay_record(recorded_at=RECORDED + timedelta(hours=2)).envelope
+            envelope["missing"][0]["reason"] = []
+            data = gc.canonical_bytes(envelope)
+            digest = hashlib.sha256(data).hexdigest()
+            (good.parent / f"{digest}.json").write_text(
+                json.dumps({"sha256": digest, "envelope": envelope}), encoding="utf-8")
+            records, skipped = gc.saved_snapshots(root, GAME.game_id, "replay")
+            self.assertEqual(([r.sha256 for r in records], skipped), ([good.stem], 1))
+
+    def test_symlinked_store_directories_are_refused(self):
+        record = replay_record()
+        final, _ = gc.resolve_final(record, [synthetic_final()])
+        with TemporaryDirectory() as directory:
+            root, outside = Path(directory) / "root", Path(directory) / "outside"
+            gc.save_snapshot(outside, record)
+            root.mkdir()
+            (root / GAME.game_id).symlink_to(outside / GAME.game_id, target_is_directory=True)
+            with self.assertRaisesRegex(gc.ContextError, "link"):
+                gc.save_snapshot(root, replay_record(recorded_at=RECORDED + timedelta(hours=1)))
+            with self.assertRaisesRegex(gc.ContextError, "link"):
+                gc.save_final(root, final)
+            with self.assertRaisesRegex(gc.ContextError, "link"):
+                gc.saved_snapshots(root, GAME.game_id, "replay")
+            self.assertEqual(sorted(p.name for p in (outside / GAME.game_id / "replay").iterdir()),
+                             [f"{record.sha256}.json"])
+
+    def test_sources_must_be_the_approved_endpoints(self):
+        odd = "https://" + nba.SCOREBOARD_URL.split("/")[2] + "/not-a-feed/Final-117-111"
+        game = replace(GAME, source=Source(odd, GAME.source.observed_at))
+        with self.assertRaisesRegex(gc.ContextError, "approved"):
+            replay_record(matchup=replace(MATCHUP, game=game))
+        final = synthetic_final(source=Source(odd, GAME.tipoff + timedelta(hours=4)))
+        self.assertEqual(gc.resolve_final(replay_record(), [final]), (None, "final_source_not_approved"))
+        self.assertIsNone(gc.approved_kalshi_url("https://external-api.kalshi.com/trade-api/v2/events/Final 1"))
+        self.assertEqual(gc.approved_kalshi_url(MATCHUP.event.source.url + "?x=1"), MATCHUP.event.source.url)
+
+    def test_closed_ask_seen_after_the_decision_time_is_dropped(self):
+        live_matchup, _ = live_inputs()
+        late = replace(live_matchup.quotes["IND"], observed_at=CUTOFF + timedelta(seconds=30), status="closed")
+        envelope = live_record(matchup=replace(live_matchup, quotes={**live_matchup.quotes, "IND": late})).envelope
+        self.assertEqual([q["team"] for q in envelope["quotes"]], ["CLE"])
+        self.assertEqual(missing_reasons(envelope)["quote.IND"], "quote_after_decision_time")
+
+
 class LegacyObservationTest(unittest.TestCase):
     def rows(self):
         with TemporaryDirectory() as directory:
