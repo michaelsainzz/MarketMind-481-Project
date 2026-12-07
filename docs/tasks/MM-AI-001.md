@@ -112,8 +112,8 @@ No hardware or access blocker: the 9B model fits on this 16 GB M4, but leaves li
 - Starting commit: `e47defb` (main after PR #31).
 - Assigned branch / worktree: `feat/mm-ai-001-local-llm` / `MarketMind-mm-ai-001`.
 - Scope and constraints: no prompts, evidence envelope, caching or dashboard wiring (MM-AI-002–004). No new Python dependency. `app.py` unchanged.
-- Start / end time: about 13:15–14:30 PST, December 7 (approximate, from session file times). Includes a 7.6 GB model download (about 12 min) and three review rounds.
-- Elapsed / human review time: about 75 min elapsed; human review pending.
+- Start / end time: about 13:15–14:00 PST, December 7 (approximate, from session file times). Includes a 7.6 GB model download (about 12 min) and three review rounds.
+- Elapsed / human review time: about 45 min elapsed; human review pending.
 - Human interventions and corrections: Michael asked for the install and implementation. Mid-task he asked whether the failing output meant a problem on his machine; it did not. The failures were the test-first steps for review fixes.
 - Changes: `marketmind_dashboard/local_llm.py` (client), `tests/test_mm_ai_001_local_llm.py` (96 tests), `scripts/local_llm_smoke.py` (real smoke), `.env.example`, README, this record, STATUS/BACKLOG/PHASE-1-5 state, DECISIONS entry.
 - Checks actually run, exit status, evidence: `python -m unittest tests.test_mm_ai_001_local_llm` (96 tests, OK, three consecutive runs); full `python -m unittest discover -s tests` (373 tests, OK, exit 0); `python scripts/check_repo.py` (PASS, exit 0); `git diff --check` (clean); the real smoke above (exit 0, five times; the round-2 revision ran warm at 1.73–2.30 s, 24–26 output tokens/s, with `identity_verified` and every `model_matches_installed` true); mutation spot checks (removing the loopback guard, truncation check, missing-model-only fallback, NaN rejection or smoke answer checks each made tests fail).
