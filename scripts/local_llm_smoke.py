@@ -71,15 +71,21 @@ SCHEMA = {
 }
 
 EVIDENCE_NUMBERS = {"62", "58", "41", "0.62", "0.58", "0.41"}
+# Heuristic for this fixed fixture only: words that would reverse or deny "both favor Team A".
+REVERSAL_WORDS = re.compile(
+    r"\b(?:not|no|never|neither|nor|lose|loses|losing|lost|against|underdog|upset|unlikely)\b|n't",
+    re.IGNORECASE)
 
 
 def check_answer(data: dict) -> dict:
     """Deterministic checks of the synthetic answer.
 
     These confirm the structured fields and that the summary names the right
-    team, does not name the other one, and repeats no number absent from the
-    evidence. They are a smoke test of this one prompt, not proof that free
-    text is faithful; MM-AI-003 owns claim-level validation.
+    team, does not name the other one, uses no reversing or negating word, and
+    repeats no number absent from the evidence. The word check is a heuristic
+    for this one fixed prompt, not proof that free text is faithful; the
+    recorded summaries are also read by a person, and MM-AI-003 owns
+    claim-level validation.
     """
     ids = data.get("evidence_ids")
     summary = data.get("summary")
@@ -95,11 +101,21 @@ def check_answer(data: dict) -> dict:
         "only_known_ids": ids_ok and set(ids) <= {"E1", "E2", "E3"},
         "summary_is_text": text_ok,
         "summary_names_favored_team_only": text_ok and "Team A" in summary and "Team B" not in summary,
+        "summary_has_no_reversal_words": text_ok and not REVERSAL_WORDS.search(summary),
         "unsupported_numbers": sorted(set(numbers) - EVIDENCE_NUMBERS),
     }
     checks["passed"] = all(v for k, v in checks.items() if k != "unsupported_numbers") \
         and not checks["unsupported_numbers"]
     return checks
+
+
+def _with_tag(name: str) -> str:
+    return name if ":" in name.rsplit("/", 1)[-1] else name + ":latest"
+
+
+def model_matches(reported, installed_name: str) -> bool:
+    """The server-reported model is the installed tag (``name`` and ``name:latest`` are one tag)."""
+    return isinstance(reported, str) and bool(reported) and _with_tag(reported) == _with_tag(installed_name)
 
 
 def identity_verified(version, installed, details) -> bool:
@@ -200,9 +216,12 @@ def main(argv: list[str] | None = None) -> int:
             "output_tokens_per_second": (round(outcome.output_tokens_per_second, 1)
                                          if outcome.output_tokens_per_second else None),
             "data": outcome.data, "checks": check_answer(outcome.data),
+            "model_matches_installed": (isinstance(identity, InstalledModel)
+                                        and model_matches(outcome.model, identity.name)),
         })
     report["runs"] = runs
-    report["answers_passed"] = bool(runs) and all(r.get("ok") and r["checks"]["passed"] for r in runs)
+    report["answers_passed"] = bool(runs) and all(
+        r.get("ok") and r["checks"]["passed"] and r["model_matches_installed"] for r in runs)
     report["identity_verified"] = identity_verified(version, identity, details)
     report["passed"] = report["answers_passed"] and report["identity_verified"]
     print(json.dumps(report, indent=2))

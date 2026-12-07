@@ -189,6 +189,12 @@ class ConfigTest(unittest.TestCase):
             "http://127.1:11434",
             "http://localhost.:11434",
             "http://%6cocalhost:11434",
+            "http://localho\u017ft:11434",
+            "http://local\nhost:11434",
+            "http://127.0.0.1:11434\n",
+            "\thttp://127.0.0.1:11434",
+            "http://127.0.0.1:11434 ",
+            "http://127.0.0.1:1\r1434",
         ]:
             with self.subTest(endpoint=endpoint), self.assertRaises(LocalLLMConfigError):
                 LocalLLMConfig(endpoint=endpoint)
@@ -581,6 +587,56 @@ class IdentityLookupTest(unittest.TestCase):
                 self.assertEqual(client.model_details("qwen3.5:9b").kind, kind)
 
 
+class DeadlineTest(unittest.TestCase):
+    """Completion and watchdog expiry are mutually exclusive, whichever happens first."""
+
+    def setUp(self):
+        self.now = 100.0
+        self.expired_calls = 0
+
+    def deadline(self, seconds=5.0):
+        d = local_llm._Deadline(seconds, clock=lambda: self.now)
+        d.on_expire = self.count_expiry
+        return d
+
+    def count_expiry(self):
+        self.expired_calls += 1
+
+    def test_completion_first_makes_a_late_watchdog_a_no_op(self):
+        d = self.deadline()
+        d.complete()
+        d.expire()
+        self.assertEqual(self.expired_calls, 0)
+        self.assertFalse(d.expired)
+
+    def test_watchdog_first_turns_completion_into_a_timeout(self):
+        d = self.deadline()
+        d.expire()
+        self.assertEqual(self.expired_calls, 1)
+        with self.assertRaises(TransportTimeout):
+            d.complete()
+
+    def test_remaining_counts_down_and_raises_at_the_deadline(self):
+        d = self.deadline(5.0)
+        self.now += 2.0
+        self.assertAlmostEqual(d.remaining(), 3.0)
+        self.now += 3.0
+        with self.assertRaises(TransportTimeout):
+            d.remaining()
+
+    def test_remaining_raises_once_expired(self):
+        d = self.deadline(5.0)
+        d.expire()
+        with self.assertRaises(TransportTimeout):
+            d.remaining()
+
+    def test_expiry_runs_its_callback_once(self):
+        d = self.deadline()
+        d.expire()
+        d.expire()
+        self.assertEqual(self.expired_calls, 1)
+
+
 class _Handler(BaseHTTPRequestHandler):
     behaviour = "ok"
     hits: list[str] = []
@@ -668,6 +724,41 @@ class _Handler(BaseHTTPRequestHandler):
                     for _ in range(local_llm.MAX_RESPONSE_BYTES // len(chunk) + 2):
                         self.wfile.write(b"%x\r\n%s\r\n" % (len(chunk), chunk))
                 self.wfile.write(b"0\r\n\r\n")
+            except (BrokenPipeError, ConnectionResetError):
+                return
+        elif self.behaviour in ("dup-length", "odd-length", "long-length", "te-and-cl"):
+            body = missing_model_body("qwen3.5:9b")
+            self.send_response(404)
+            if self.behaviour == "dup-length":
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Content-Length", str(len(body) + 1))
+            elif self.behaviour == "odd-length":
+                self.send_header("Content-Length", "\u00b2")
+            elif self.behaviour == "long-length":
+                self.send_header("Content-Length", "9" * 5000)
+            else:
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            self.wfile.write(body)
+            self.close_connection = True
+        elif self.behaviour == "chunked-no-terminator":
+            body = missing_model_body("qwen3.5:9b")
+            self.send_response(404)
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            self.wfile.write(b"%x\r\n%s\r\n0\r\n" % (len(body), body))
+            self.close_connection = True
+        elif self.behaviour == "chunked-big-trailer":
+            body = chat_body()
+            self.send_response(200)
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            self.wfile.write(b"%x\r\n%s\r\n0\r\n" % (len(body), body))
+            try:
+                for index in range(200):
+                    self.wfile.write(b"X-T-%d: %s\r\n" % (index, b"z" * 100))
+                self.wfile.write(b"\r\n")
             except (BrokenPipeError, ConnectionResetError):
                 return
         elif self.behaviour == "huge":
@@ -775,6 +866,19 @@ class RealTransportTest(unittest.TestCase):
         self.assertEqual(result.kind, FailureKind.SERVER_UNAVAILABLE)
         self.assertEqual(_Handler.hits, ["/api/chat"])
 
+    def fallback_client(self, behaviour):
+        _Handler.behaviour = behaviour
+        return OllamaClient(enabled(endpoint=f"http://127.0.0.1:{self.port}", timeout_seconds=5,
+                                    fallback_model="qwen3.5:4b"))
+
+    def test_malformed_content_length_is_invalid_and_never_falls_back(self):
+        for behaviour in ("dup-length", "odd-length", "long-length"):
+            with self.subTest(behaviour=behaviour):
+                _Handler.hits = []
+                outcome = self.fallback_client(behaviour).generate("p", SCHEMA)
+                self.assertEqual(outcome.kind, FailureKind.INVALID_RESPONSE)
+                self.assertEqual(_Handler.hits, ["/api/chat"])
+
     def test_closed_port_is_server_unavailable(self):
         probe = socket.socket()
         probe.bind(("127.0.0.1", 0))
@@ -799,6 +903,20 @@ class RealTransportHttp11Test(RealTransportTest):
         outcome = self.client("chunked-drip", timeout=1.0).generate("p", SCHEMA)
         self.assertEqual(outcome.kind, FailureKind.TIMEOUT)
         self.assertLess(time.monotonic() - started, 1.8)
+
+    def test_content_length_with_chunked_is_invalid(self):
+        outcome = self.fallback_client("te-and-cl").generate("p", SCHEMA)
+        self.assertEqual(outcome.kind, FailureKind.INVALID_RESPONSE)
+        self.assertEqual(_Handler.hits, ["/api/chat"])
+
+    def test_chunked_body_without_final_terminator_is_incomplete(self):
+        outcome = self.fallback_client("chunked-no-terminator").generate("p", SCHEMA)
+        self.assertEqual(outcome.kind, FailureKind.SERVER_UNAVAILABLE)
+        self.assertEqual(_Handler.hits, ["/api/chat"])
+
+    def test_oversized_chunked_trailer_is_invalid(self):
+        outcome = self.client("chunked-big-trailer").generate("p", SCHEMA)
+        self.assertEqual(outcome.kind, FailureKind.INVALID_RESPONSE)
 
     def test_chunked_size_is_capped(self):
         outcome = self.client("chunked-huge").generate("p", SCHEMA)
@@ -838,6 +956,19 @@ class SmokeScriptTest(unittest.TestCase):
     def test_reversed_claim_with_allowed_numbers_fails(self):
         checks = self.smoke.check_answer(self.good(summary="Both models favor Team B, at 62% and 58%."))
         self.assertFalse(checks["passed"])
+
+    def test_negated_claim_fails(self):
+        for summary in ("Both models expect Team A to lose.", "Team A is not favored by 62% or 58%.",
+                        "Neither model favors Team A.", "Team A isn't the pick."):
+            with self.subTest(summary=summary):
+                self.assertFalse(self.smoke.check_answer(self.good(summary=summary))["passed"])
+
+    def test_reported_model_must_match_installed_tag(self):
+        self.assertTrue(self.smoke.model_matches("qwen3.5:9b", "qwen3.5:9b"))
+        self.assertTrue(self.smoke.model_matches("qwen3.5", "qwen3.5:latest"))
+        self.assertTrue(self.smoke.model_matches("qwen3.5:latest", "qwen3.5"))
+        self.assertFalse(self.smoke.model_matches("qwen3.5:4b", "qwen3.5:9b"))
+        self.assertFalse(self.smoke.model_matches(None, "qwen3.5:9b"))
 
     def test_malformed_evidence_ids_do_not_crash(self):
         for ids in ([{"id": "E1"}, "E2"], "E1", [["E1"]], ["E1", "E1", "E2", "E2"], []):

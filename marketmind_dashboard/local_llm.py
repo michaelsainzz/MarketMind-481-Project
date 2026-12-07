@@ -62,6 +62,8 @@ MAX_PROMPT_CHARS = 32_000  # system + user text together
 MAX_SCHEMA_BYTES = 16_384
 MAX_RESPONSE_BYTES = 1_048_576
 MAX_ERROR_CHARS = 200
+MAX_TRAILER_BYTES = 8192
+_CONTENT_LENGTH = re.compile(r"[0-9]{1,15}", re.ASCII)
 
 TEMPERATURE = 0
 SEED = 481
@@ -78,7 +80,8 @@ _TRUE = {"1", "true", "yes", "on"}
 _FALSE = {"", "0", "false", "no", "off"}
 _MODEL_TAG = re.compile(r"[A-Za-z0-9][A-Za-z0-9._\-/:]{0,199}")
 _LOOPBACK_AUTHORITY = re.compile(
-    r"(?P<host>localhost|127\.0\.0\.1|\[::1\])(?::(?P<port>[0-9]{1,5}))?", re.IGNORECASE)
+    r"(?P<host>localhost|127\.0\.0\.1|\[::1\])(?::(?P<port>[0-9]{1,5}))?",
+    re.IGNORECASE | re.ASCII)
 _PINNED_HOST = {"localhost": "127.0.0.1", "127.0.0.1": "127.0.0.1", "[::1]": "::1"}
 MAX_DURATION_NS = 10**15  # about 11.6 days; anything larger is not a real timing
 MAX_TOKEN_COUNT = 10**9
@@ -122,6 +125,10 @@ def parse_loopback_endpoint(endpoint: str) -> tuple[str, int]:
     """
     if not isinstance(endpoint, str) or not endpoint:
         raise LocalLLMConfigError("Ollama endpoint must be a loopback http:// URL")
+    # urlsplit silently drops tabs and newlines, so reject them (and any non-ASCII) first.
+    if not endpoint.isascii() or any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F
+                                     for ch in endpoint):
+        raise LocalLLMConfigError("Ollama endpoint must be plain ASCII with no spaces or control characters")
     try:
         parts = urlsplit(endpoint)
     except ValueError as exc:
@@ -300,6 +307,10 @@ class ResponseTooLarge(Exception):
     """The response body exceeded the size cap."""
 
 
+class MalformedResponse(Exception):
+    """The HTTP framing was ambiguous or invalid (conflicting lengths, oversized trailers)."""
+
+
 @dataclass(frozen=True)
 class HttpRequest:
     method: str
@@ -320,61 +331,137 @@ class HttpResponse:
 Transport = Callable[[HttpRequest], HttpResponse]
 
 
+class _Deadline:
+    """One absolute deadline shared by the request and a watchdog.
+
+    Completion and expiry are mutually exclusive: whichever claims the lock first
+    wins. After :meth:`complete`, a late watchdog does nothing; after :meth:`expire`,
+    completion raises :class:`TransportTimeout`.
+    """
+
+    def __init__(self, seconds: float, *, clock: Callable[[], float] = time.monotonic):
+        self._seconds = seconds
+        self._clock = clock
+        self._end = clock() + seconds
+        self._lock = threading.Lock()
+        self._state: str | None = None  # "done" or "expired"
+        self._timer: threading.Timer | None = None
+        self.on_expire: Callable[[], None] | None = None
+
+    @property
+    def expired(self) -> bool:
+        return self._state == "expired"
+
+    def _timeout(self) -> TransportTimeout:
+        return TransportTimeout(f"no complete response within {self._seconds:g} s")
+
+    def remaining(self) -> float:
+        left = self._end - self._clock()
+        if self._state == "expired" or left <= 0:
+            raise self._timeout()
+        return left
+
+    def arm(self, on_expire: Callable[[], None]) -> None:
+        self.on_expire = on_expire
+        self._timer = threading.Timer(self.remaining(), self.expire)
+        self._timer.daemon = True
+        self._timer.start()
+
+    def expire(self) -> None:
+        with self._lock:
+            if self._state is not None:
+                return
+            self._state = "expired"
+        if self.on_expire is not None:
+            self.on_expire()
+
+    def complete(self) -> None:
+        with self._lock:
+            if self._state == "expired":
+                raise self._timeout()
+            self._state = "done"
+
+    def cancel(self) -> None:
+        if self._timer is not None:
+            self._timer.cancel()
+
+
+class _StrictResponse(http.client.HTTPResponse):
+    """Chunked bodies must end with the blank line after the trailers, which are capped."""
+
+    def _read_and_discard_trailer(self) -> None:  # overrides a CPython internal
+        total = 0
+        while True:
+            line = self.fp.readline(MAX_TRAILER_BYTES + 1)
+            total += len(line)
+            if total > MAX_TRAILER_BYTES:
+                raise MalformedResponse(f"chunked trailer exceeds {MAX_TRAILER_BYTES} bytes")
+            if not line:
+                raise http.client.IncompleteRead(b"", 0)
+            if line in (b"\r\n", b"\n"):
+                return
+
+
+def _declared_length(response: http.client.HTTPResponse) -> int | None:
+    """The single valid Content-Length, None for chunked or close-delimited bodies."""
+    lengths = response.msg.get_all("Content-Length") or []
+    chunked = "chunked" in (response.getheader("Transfer-Encoding") or "").lower()
+    if not lengths:
+        return None
+    if chunked:
+        raise MalformedResponse("response has both Content-Length and chunked encoding")
+    if len(lengths) != 1 or not _CONTENT_LENGTH.fullmatch(lengths[0].strip()):
+        raise MalformedResponse("response has a missing, repeated or malformed Content-Length")
+    return int(lengths[0].strip())
+
+
 def http_transport(request: HttpRequest, *, max_bytes: int = MAX_RESPONSE_BYTES) -> HttpResponse:
     """Send one request with :mod:`http.client`: no redirects, no proxies, one absolute deadline.
 
     The connect uses the time left. Once connected, a watchdog shuts the socket
     down at the deadline, so slow headers, chunk framing or body bytes cannot
-    extend the call. A redirect is classified from its status line and headers
-    without reading its body. A body shorter than its declared length is an
-    incomplete response, never a success. (http.client also caps header lines
-    at 64 KiB and the header count at 100.)
+    extend the call. The response is complete at its last required read, and
+    completion and expiry exclude each other. A redirect is classified from its
+    status line and headers without reading its body. Framing is strict: one
+    plain decimal Content-Length or chunked encoding (never both); a body
+    shorter than declared, or a chunked body without its final blank line, is
+    incomplete. http.client caps header lines at 64 KiB and headers at 100;
+    trailers are capped at 8 KiB here.
     """
-    deadline = time.monotonic() + request.timeout
-    expired = threading.Event()
-
-    def remaining() -> float:
-        left = deadline - time.monotonic()
-        if left <= 0 or expired.is_set():
-            raise TransportTimeout(f"no complete response within {request.timeout:g} s")
-        return left
-
+    deadline = _Deadline(request.timeout)
     connection = http.client.HTTPConnection(request.host, request.port, timeout=request.timeout)
+    connection.response_class = _StrictResponse
     headers = {"Accept": "application/json", "User-Agent": "MarketMind/0.1 local-llm"}
     if request.body is not None:
         headers["Content-Type"] = "application/json"
-    watchdog: threading.Timer | None = None
     try:
-        connection.timeout = remaining()
+        connection.timeout = deadline.remaining()
         connection.connect()
         # getresponse() may hand the socket to the response and clear connection.sock,
         # so keep our own reference for the watchdog and per-read timeouts.
         sock = connection.sock
 
-        def expire() -> None:
-            expired.set()
+        def shut() -> None:
             try:
                 sock.shutdown(socket.SHUT_RDWR)
             except OSError:
                 pass
 
-        watchdog = threading.Timer(remaining(), expire)
-        watchdog.daemon = True
-        watchdog.start()
+        deadline.arm(shut)
         connection.request(request.method, request.path, body=request.body, headers=headers)
-        sock.settimeout(remaining())
+        sock.settimeout(deadline.remaining())
         response = connection.getresponse()
         response_headers = {k: v for k, v in response.getheaders()}
         if 300 <= response.status < 400:
+            deadline.complete()
             return HttpResponse(status=response.status, body=b"", headers=response_headers)
-        declared = response.getheader("Content-Length")
-        expected = int(declared) if declared and declared.isdigit() else None
+        expected = _declared_length(response)
         if expected is not None and expected > max_bytes:
             raise ResponseTooLarge(f"response declares {expected} bytes")
         chunks: list[bytes] = []
         size = 0
-        while True:
-            sock.settimeout(remaining())
+        while expected is None or size < expected:
+            sock.settimeout(deadline.remaining())
             chunk = response.read1(65536)
             if not chunk:
                 break
@@ -382,25 +469,24 @@ def http_transport(request: HttpRequest, *, max_bytes: int = MAX_RESPONSE_BYTES)
             if size > max_bytes:
                 raise ResponseTooLarge(f"response exceeds {max_bytes} bytes")
             chunks.append(chunk)
-        remaining()
         if expected is not None and size != expected:
             raise TransportUnavailable(f"incomplete response: {size} of {expected} bytes")
+        deadline.complete()
         return HttpResponse(status=response.status, body=b"".join(chunks), headers=response_headers)
-    except (TransportTimeout, ResponseTooLarge):
+    except (TransportTimeout, ResponseTooLarge, MalformedResponse):
         raise
     except TransportUnavailable:
-        if expired.is_set():
-            raise TransportTimeout(f"no complete response within {request.timeout:g} s") from None
+        if deadline.expired:
+            raise deadline._timeout() from None
         raise
     except (socket.timeout, TimeoutError) as exc:
-        raise TransportTimeout(f"no complete response within {request.timeout:g} s") from exc
+        raise deadline._timeout() from exc
     except (OSError, http.client.HTTPException) as exc:
-        if expired.is_set():
-            raise TransportTimeout(f"no complete response within {request.timeout:g} s") from exc
+        if deadline.expired:
+            raise deadline._timeout() from exc
         raise TransportUnavailable(str(exc) or type(exc).__name__) from exc
     finally:
-        if watchdog is not None:
-            watchdog.cancel()
+        deadline.cancel()
         connection.close()
 
 
@@ -676,6 +762,9 @@ class OllamaClient:
                 f"Ollama did not answer within {config.timeout_seconds:g} s ({_short(exc)})")) from exc
         except ResponseTooLarge as exc:
             raise _Failed(GenerationFailure(FailureKind.RESPONSE_TOO_LARGE, _short(exc))) from exc
+        except MalformedResponse as exc:
+            raise _Failed(GenerationFailure(FailureKind.INVALID_RESPONSE,
+                                            f"Ollama sent malformed HTTP framing ({_short(exc)})")) from exc
         except TransportUnavailable as exc:
             raise _Failed(GenerationFailure(
                 FailureKind.SERVER_UNAVAILABLE,
