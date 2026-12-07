@@ -579,6 +579,56 @@ class ReviewRoundThreeTest(unittest.TestCase):
             self.assertEqual(gc.load_final(gc.save_final(root, final)), final)
 
 
+class ReviewRoundFourTest(unittest.TestCase):
+    """Codex round-4 findings on 169c371."""
+
+    def test_stored_edges_need_a_pregame_decision_after_the_cutoff(self):
+        def at_tipoff(e):
+            before = (GAME.tipoff - timedelta(seconds=30)).isoformat()
+            e["decision_time"] = GAME.tipoff.isoformat()
+            for item in e["forecasts"]:
+                item["cutoff"] = before
+            for quote in e["quotes"]:
+                quote["observed_at"], quote["age_seconds"] = before, 30
+        envelope = replay_record().envelope
+        at_tipoff(envelope)
+        with self.assertRaises(gc.ContextError):
+            gc.validate(gc.ContextRecord.from_envelope(envelope))
+
+        def cutoff_after_decision(e):
+            later = (CUTOFF + timedelta(seconds=30)).isoformat()
+            for item in e["forecasts"]:
+                item["cutoff"] = later
+        envelope = replay_record().envelope
+        cutoff_after_decision(envelope)
+        with self.assertRaises(gc.ContextError):
+            gc.validate(gc.ContextRecord.from_envelope(envelope))
+
+    def test_missing_freeze_keeps_the_record_but_withholds_contributions(self):
+        record = replay_record()
+        self.assertEqual(gc.verified_contributions(record), record.envelope["contributions"])
+        final, _ = gc.resolve_final(record, [synthetic_final()])
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = gc.save_snapshot(root, record)
+            final_path = gc.save_final(root, final)
+            with patch.object(gc, "reviewed_frozen", return_value=None):
+                self.assertEqual(gc.load_snapshot(path), record)
+                self.assertEqual(gc.load_final(final_path), final)
+                self.assertIsNone(gc.verified_contributions(record))
+                self.assertEqual(gc.saved_snapshots(root, GAME.game_id, "replay"), ([record], 0))
+
+        def bump(e):
+            by_id(e["features"], "feature.experimental.elo_home_log_odds")["value"] += 1
+        envelope = record.envelope
+        bump(envelope)
+        with patch.object(gc, "reviewed_frozen", return_value=None):
+            tampered = gc.validate(gc.ContextRecord.from_envelope(envelope))  # arithmetic alone cannot see this
+            self.assertIsNone(gc.verified_contributions(tampered))
+        with self.assertRaises(gc.ContextError):
+            gc.validate(tampered)
+
+
 class LegacyObservationTest(unittest.TestCase):
     def rows(self):
         with TemporaryDirectory() as directory:

@@ -792,8 +792,8 @@ def _validate_pregame(envelope: dict) -> None:
         _require(logit == _float(block["intercept"], "intercept") + fsum(terms), "contributions do not sum to the logit")
         _require(Decimal(f"{_sigmoid(logit):.8f}") == pilot["home"], "the logit does not reproduce the forecast")
         frozen = reviewed_frozen()
-        _require(frozen is not None, "the reviewed freeze is unavailable to verify contributions")
-        _require(block == feature_contributions(frozen, values, pilot["home"]),
+        # Without the freeze the record stays readable; verified_contributions() then withholds the block.
+        _require(frozen is None or block == feature_contributions(frozen, values, pilot["home"]),
                  "contributions do not match the reviewed freeze applied to the saved inputs")
 
     gap = envelope["model_gap"]
@@ -845,6 +845,8 @@ def _validate_pregame(envelope: dict) -> None:
         edge_ids.add(edge["id"])
         forecast = forecasts[model]
         _require(abs(quotes[team]["seen"] - forecast["cutoff"]) <= mc.WINDOW, "edge ask is outside the cutoff window")
+        _require(decision is not None and forecast["cutoff"] <= decision < tipoff,
+                 "an edge needs a pregame decision time at or after the forecast cutoff")
         probability = forecast["home"] if team == home_code else forecast["away"]
         _require(_decimal(edge["edge_pp"], None, None, "edge") == mc.gross_edge_pp(probability, quotes[team]["ask"]),
                  "edge does not match the forecast and ask")
@@ -878,6 +880,24 @@ def _validate_final(envelope: dict) -> None:
         _require(item["favorite_correct"] in (None, True, False), "invalid favorite result")
         _decimal(item["winner_probability"], Decimal(0), Decimal(1), "winner probability")
         _decimal(item["brier"], Decimal(0), Decimal(1), "Brier error")
+
+
+def verified_contributions(record: ContextRecord) -> dict | None:
+    """The contribution block only when the reviewed freeze reproduces it from the saved inputs.
+
+    Consumers (MM-AI-003) must use this rather than ``envelope["contributions"]``:
+    without the freeze a record still validates on arithmetic alone, but its
+    contributions are not re-verified and are withheld here.
+    """
+    envelope = validate(record).envelope
+    block = envelope["contributions"]
+    frozen = reviewed_frozen()
+    if block is None or frozen is None:
+        return None
+    pilot = next(item for item in envelope["forecasts"] if item["model"] == EXPERIMENTAL)
+    values = {item["input"]: item["value"] for item in envelope["features"]}
+    expected = feature_contributions(frozen, values, Decimal(pilot["home_win_probability"]))
+    return block if block == expected else None
 
 
 def validate(record: ContextRecord) -> ContextRecord:
