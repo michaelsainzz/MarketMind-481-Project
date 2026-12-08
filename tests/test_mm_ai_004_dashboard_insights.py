@@ -453,6 +453,14 @@ class RecapTest(Fixture):
         self.assertEqual(show([synthetic_final(99, 101)]).final.sha256, corrected.final.sha256)
         final_file = next((self.ctx / GAME.game_id / "replay").glob("*.final.json"))
         self.assertEqual(gc.load_final(final_file).sha256, corrected.final.sha256)
+        # a newer read confirming the saved score advances the latest observation, so a delayed
+        # read of another score observed between the two never replaces it
+        self.assertEqual(show([corrected_final(99, 104, hours=9)]).final.sha256, corrected.final.sha256)
+        self.assertEqual(show([corrected_final(99, 103, hours=8)]).final.sha256, corrected.final.sha256)
+        self.assertEqual(gc.load_final(final_file).sha256, corrected.final.sha256)
+        later = show([corrected_final(99, 103, hours=10)])  # a genuinely later correction still applies
+        self.assertEqual(later.final.envelope["final"]["away_score"], 103)
+        corrected = later
         # conflicting finals withhold the recap even though one is saved
         conflict = show([corrected_final(99, 104), corrected_final(120, 101)])
         self.assertEqual((conflict.final, conflict.final_reason), (None, "final_ambiguous"))
@@ -482,16 +490,18 @@ class RecapTest(Fixture):
                 time.sleep(0.2)
             return save(root, final)
 
+        shown = {}
         with patch.object(gc, "load_final", slow_load), patch.object(gc, "save_final", slow_save):
             first = threading.Thread(target=show, args=([older],))
             first.start()
             time.sleep(0.05)
-            second = threading.Thread(target=show, args=([newer],))
+            second = threading.Thread(target=lambda: shown.update(newer=show([newer])))
             second.start()
             first.join()
             second.join()
         final_file = next((self.ctx / GAME.game_id / "replay").glob("*.final.json"))
         self.assertEqual(gc.load_final(final_file).envelope["final"]["away_score"], 104)
+        self.assertEqual(shown["newer"].final.envelope["final"]["away_score"], 104)  # what that session shows
         self.assertEqual(show([]).final.envelope["final"]["away_score"], 104)
 
     def test_generate_recap_reconciles_results_at_the_click(self):

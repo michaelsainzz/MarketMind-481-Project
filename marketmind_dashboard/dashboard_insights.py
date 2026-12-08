@@ -425,6 +425,39 @@ def _observed(final: gc.ContextRecord) -> datetime:
     return datetime.fromisoformat(final.envelope["final"]["observed_at"].replace("Z", "+00:00"))
 
 
+def _read_seen(path: Path) -> datetime | None:
+    """The latest verified observation of this game's final, or None if absent or unreadable."""
+    try:
+        if path.is_symlink() or not path.is_file() or path.stat().st_size > 1024:
+            return None
+        stamp = datetime.fromisoformat(json.loads(path.read_text())["observed_at"])
+        return stamp if stamp.tzinfo is not None else None
+    except (OSError, ValueError, TypeError, KeyError):
+        return None
+
+
+def _write_seen(path: Path, stamp: datetime) -> None:
+    """Record ``stamp`` as the latest verified observation (atomic; best effort)."""
+    try:
+        if path.is_symlink():
+            return
+        with NamedTemporaryFile("w", dir=path.parent, prefix=".tmp-", delete=False) as handle:
+            temporary = Path(handle.name)
+            json.dump({"observed_at": stamp.isoformat()}, handle)
+        os.replace(temporary, path)
+    except OSError:
+        pass
+
+
+def _save_final(context_root: Path, final: gc.ContextRecord, seen_path: Path) -> gc.ContextRecord:
+    try:
+        gc.save_final(context_root, final)
+        _write_seen(seen_path, _observed(final))
+    except (gc.ContextError, OSError):
+        pass  # the verified final is still used for this render
+    return final
+
+
 def recap_display(*, context_root: Path, store: InsightStore, game_id: str, mode: str, games: Iterable[Game],
                   identity: Identity, now: datetime | None = None) -> Outcome:
     """The selected snapshot, its verified final and any cached recap. No inference.
@@ -433,15 +466,18 @@ def recap_display(*, context_root: Path, store: InsightStore, game_id: str, mode
     same result keeps the saved final (and its cached recap); a different
     verified result replaces it; conflicting or invalid evidence withholds the
     recap. A different result replaces the saved final only if it was
-    observed later, so an older cached read never undoes a correction. Only
-    when the results hold no final for the game (for example, a feed outage)
-    is the saved final used alone.
+    observed after the latest verified observation of this game (a newer read
+    of the same score also advances that time, beside the final), so an older
+    or delayed read never undoes a correction. Only when the results hold no
+    final for the game (for example, a feed outage) is the saved final used
+    alone.
     """
     records, _ = gc.saved_snapshots(context_root, game_id, mode)
     record = gc.select_snapshot(records, game_id=game_id, mode=mode)
     if record is None:
         return Outcome(None, None, "No valid saved pregame evidence for this game.")
     final_path = Path(context_root) / game_id / mode / f"{record.sha256}.final.json"
+    seen_path = final_path.with_name(f"{record.sha256}.final-seen.json")
     final, reason = gc.resolve_final(record, games, now=now)
     with _FINAL_LOCK:
         saved = None
@@ -452,14 +488,17 @@ def recap_display(*, context_root: Path, store: InsightStore, game_id: str, mode
                 saved = None
         if final is None and reason == "final_not_available" and saved is not None:
             final, reason = saved, None
-        elif final is not None and saved is not None and (
-                _same_result(final, saved) or _observed(final) <= _observed(saved)):
-            final = saved  # the same result, or an older observation than the saved final
+        elif final is not None and saved is not None:
+            latest = max(filter(None, (_observed(saved), _read_seen(seen_path))))
+            if _observed(final) <= latest:
+                final = saved  # not newer than what was already verified
+            elif _same_result(final, saved):
+                _write_seen(seen_path, _observed(final))
+                final = saved  # confirmed: keep the saved final and its cached recap
+            else:
+                final = _save_final(context_root, final, seen_path)
         elif final is not None:
-            try:
-                gc.save_final(context_root, final)
-            except (gc.ContextError, OSError):
-                pass  # the verified final is still used for this render
+            final = _save_final(context_root, final, seen_path)
     if final is None:
         return Outcome(record, None, insights.FINAL_REASONS.get(reason, "The NBA final could not be verified."),
                        final_reason=reason)
