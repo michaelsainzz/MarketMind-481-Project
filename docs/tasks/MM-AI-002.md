@@ -4,7 +4,7 @@
 
 | Owner | Priority | State | Rough effort | Dependencies |
 | --- | --- | --- | --- | --- |
-| Michael Sainz | P0 | Accepted by separate Codex review; awaiting merge (PR [#33](https://github.com/michaelsainzz/MarketMind-481-Project/pull/33)) | 45–60 min | NBA-003, NBA-006 and MM-908 |
+| Michael Sainz | P0 | Complete — merged in [PR #33](https://github.com/michaelsainzz/MarketMind-481-Project/pull/33) after separate Codex review | 45–60 min | NBA-003, NBA-006 and MM-908 |
 
 ## Codex assignment
 
