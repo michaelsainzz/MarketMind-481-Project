@@ -449,6 +449,18 @@ def recap_display(*, context_root: Path, store: InsightStore, game_id: str, mode
     return Outcome(record, lookup(store, record, final, _resolve(identity)), final=final)
 
 
+def generate_recap_now(*, context_root: Path, store: InsightStore, game_id: str, mode: str,
+                       games: Iterable[Game], client: Any, now: datetime | None = None) -> Outcome:
+    """Explicit Generate or Retry recap: reconcile the selected snapshot and ``games`` again, then generate.
+
+    The final shown when the button was drawn may since have been corrected or
+    contradicted; only a final that verifies now is used, otherwise nothing is sent.
+    """
+    current = recap_display(context_root=context_root, store=store, game_id=game_id, mode=mode,
+                            games=games, identity=None, now=now)
+    return generate_recap(current, store=store, client=client)
+
+
 def generate_recap(outcome: Outcome, *, store: InsightStore, client: Any) -> Outcome:
     """Explicit Generate or Retry for a verified final shown by :func:`recap_display`."""
     if outcome.record is None or outcome.final is None:

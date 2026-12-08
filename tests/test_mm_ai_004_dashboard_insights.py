@@ -18,6 +18,7 @@ import unittest
 from unittest.mock import patch
 
 from marketmind_dashboard import dashboard_insights as di, game_context as gc, insights, local_llm, nba
+from marketmind_dashboard.models import DataError
 from marketmind_dashboard.local_llm import (
     FailureKind, GenerationFailure, GenerationResult, InstalledModel, LocalLLMConfig,
 )
@@ -434,6 +435,27 @@ class RecapTest(Fixture):
         self.assertEqual((conflict.final, conflict.final_reason), (None, "final_ambiguous"))
         self.assertEqual(client.generate_calls, 1)
 
+    def test_generate_recap_reconciles_results_at_the_click(self):
+        self.replay(FakeClient())
+        shown = di.recap_display(context_root=self.ctx, store=self.store, game_id=GAME.game_id, mode="replay",
+                                 games=[synthetic_final(99, 101)], identity=None)
+        client = FakeClient()
+
+        def click(games):
+            return di.generate_recap_now(context_root=self.ctx, store=self.store, game_id=GAME.game_id,
+                                         mode="replay", games=games, client=client)
+
+        # results contradicted after the button was drawn: nothing is sent
+        conflicted = click([synthetic_final(99, 104), synthetic_final(120, 101)])
+        self.assertEqual((conflicted.insight, conflicted.final_reason), (None, "final_ambiguous"))
+        self.assertEqual(client.generate_calls, 0)
+        # results corrected after the button was drawn: the recap uses the corrected final
+        corrected = click([synthetic_final(99, 104)])
+        self.assertNotEqual(corrected.final.sha256, shown.final.sha256)
+        self.assertEqual(corrected.insight.final_sha256, corrected.final.sha256)
+        self.assertIn("104", corrected.insight.statements[0].text)
+        self.assertEqual(client.generate_calls, 1)
+
     def test_no_final_means_no_recap_and_no_request(self):
         self.replay(FakeClient())
         shown = di.recap_display(context_root=self.ctx, store=self.store, game_id=GAME.game_id, mode="replay",
@@ -458,6 +480,10 @@ from streamlit.testing.v1 import AppTest  # noqa: E402
 from marketmind_dashboard import live  # noqa: E402
 
 APP = Path(__file__).resolve().parents[1] / "app.py"
+
+
+def offline_schedule(**_):
+    raise DataError("no network in tests")
 
 
 class DashboardTest(Fixture):
@@ -542,6 +568,7 @@ class DashboardTest(Fixture):
         from tests.test_nba_003_dashboard import TIPOFF, forecast_slate
         client = FakeClient()
         with patch.object(live, "load_live_slate", lambda **_: forecast_slate()), \
+                patch.object(nba, "fetch_schedule", offline_schedule), \
                 patch.object(live, "utc_now", lambda: TIPOFF + timedelta(seconds=5)), \
                 patch.object(di, "client_from_env", lambda: client):
             app = AppTest.from_file(str(APP), default_timeout=20).run()
@@ -562,6 +589,7 @@ class DashboardTest(Fixture):
         with patch.object(live, "load_live_slate", lambda **_: slate), \
                 patch.object(live, "utc_now", clock), \
                 patch.object(nba, "fetch_scoreboard", lambda **_: board), \
+                patch.object(nba, "fetch_schedule", offline_schedule), \
                 patch.object(di, "client_from_env", lambda: client):
             app = AppTest.from_file(str(APP), default_timeout=20).run()
             app.sidebar.radio[0].set_value("Live today").run()
@@ -574,4 +602,65 @@ class DashboardTest(Fixture):
             self.assertIn("historical, not current", self.markdown(app))
             self.assertNotIn("Retry with local model", [b.label for b in app.button])
             self.assertTrue(next(b for b in app.button if b.label == "Generate insight").disabled)
+        self.assertEqual(client.generate_calls, 1)
+
+    def test_live_recaps_render_without_todays_slate(self):
+        from tests.test_nba_003_dashboard import forecast_slate
+        self.live(FakeClient(), Clock(CUTOFF + timedelta(seconds=2)))  # a saved live game (Dec 1)
+        history = nba.load_saved_schedule(RESULTS)
+
+        def unavailable(**_):
+            raise DataError("scoreboard down")
+
+        for label, loader in (("slate error", unavailable),
+                              ("no games today", lambda **_: replace(forecast_slate(), matchups=()))):
+            with self.subTest(label):
+                st.cache_resource.clear()
+                client = FakeClient()
+                with patch.object(live, "load_live_slate", loader), \
+                        patch.object(nba, "fetch_schedule", lambda **_: history), \
+                        patch.object(di, "client_from_env", lambda: client):
+                    app = AppTest.from_file(str(APP), default_timeout=20).run()
+                    app.sidebar.radio[0].set_value("Live today").run()
+                    self.assertFalse(app.exception)
+                    self.assertIn("Final recap", [h.value for h in app.header])
+                    self.assertIn("IND at CLE · 2026-12-01", app.selectbox[-1].options)
+                    next(b for b in app.button if b.label == "Generate recap").click().run()
+                    self.assertIn("IND won", self.markdown(app))
+                self.assertEqual(client.generate_calls, 1)
+                for path in self.store.root.glob("*.json"):
+                    path.unlink()  # the next case generates again
+
+    def test_tipoff_passing_during_the_model_check_is_caught_before_display(self):
+        from tests.test_nba_003_dashboard import forecast_slate
+        matchup, _ = live_inputs()
+        slate = replace(forecast_slate(), matchups=(matchup,))
+        clock = Clock(CUTOFF + timedelta(seconds=2))
+        client = FakeClient(failure=GenerationFailure(FailureKind.TIMEOUT, "slow"))
+        tags = client.installed_models
+        armed = []
+
+        def slow_tags():  # the display's model check spans tipoff
+            if armed:
+                clock.now = GAME.tipoff + timedelta(seconds=1)
+            return tags()
+
+        client.installed_models = slow_tags
+        board = SimpleNamespace(games=(GAME,))
+        with patch.object(live, "load_live_slate", lambda **_: slate), \
+                patch.object(live, "utc_now", clock), \
+                patch.object(nba, "fetch_scoreboard", lambda **_: board), \
+                patch.object(nba, "fetch_schedule", offline_schedule), \
+                patch.object(di, "client_from_env", lambda: client):
+            app = AppTest.from_file(str(APP), default_timeout=20).run()
+            app.sidebar.radio[0].set_value("Live today").run()
+            next(b for b in app.button if b.label == "Generate insight").click().run()
+            self.assertNotIn("historical, not current", self.markdown(app))
+            st.cache_data.clear()  # so this render checks the model again
+            armed.append(True)
+            calls = client.tags_calls
+            app.run()  # this render starts before tipoff; the check ends after it
+            self.assertEqual(client.tags_calls, calls + 1)
+            self.assertIn("historical, not current", self.markdown(app))
+            self.assertNotIn("Retry with local model", [b.label for b in app.button])
         self.assertEqual(client.generate_calls, 1)

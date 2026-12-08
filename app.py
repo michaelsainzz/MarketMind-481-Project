@@ -577,8 +577,18 @@ def render_insight(
         render_insight_outcome(shown, empty=empty)
 
 
-def _on_recap(state_key: str, shown: di.Outcome) -> None:
-    st.session_state[state_key] = di.generate_recap(shown, store=_store(), client=di.client_from_env())
+def _load_results(games_loader) -> list[Game]:
+    try:
+        return games_loader()
+    except DataError:
+        return []  # a saved final is still used when the results hold none
+
+
+def _on_recap(state_key: str, mode: str, game_id: str, games_loader) -> None:
+    """Re-reconcile the snapshot and NBA results at the click, so a corrected or conflicting final is never used."""
+    st.session_state[state_key] = di.generate_recap_now(
+        context_root=CONTEXT_DIR, store=_store(), game_id=game_id, mode=mode,
+        games=_load_results(games_loader), client=di.client_from_env())
 
 
 def render_recaps(mode: str, games_loader) -> None:
@@ -611,7 +621,7 @@ def render_recaps(mode: str, games_loader) -> None:
                      else None if shown.insight is not None else "Generate recap")
             if label:
                 st.button(label, key=f"mm-recap-generate-{mode}-{game_id}", on_click=_on_recap,
-                          args=(state_key, shown))
+                          args=(state_key, mode, game_id, games_loader))
         render_insight_outcome(shown, empty="Not generated yet.")
 
 
@@ -647,6 +657,11 @@ def replay_experimental(
 
 @st.fragment(run_every=LIVE_REFRESH_SECONDS)
 def show_live() -> None:
+    show_live_slate()
+    render_recaps("live", live_results)  # saved games stay reachable without today's slate
+
+
+def show_live_slate() -> None:
     try:
         slate = live_slate()
     except DataError as error:
@@ -671,7 +686,6 @@ def show_live() -> None:
         live_slate.clear()
         elo_history.clear()
         st.rerun()
-    render_recaps("live", live_results)
 
 
 def live_experimental(
