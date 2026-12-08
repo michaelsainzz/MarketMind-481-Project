@@ -260,7 +260,7 @@ class DashboardPreviewTest(unittest.TestCase):
         self.assertFalse(app.exception)
         self.assertEqual(headings_in_order(app), [  # MM-909 header order, preview between prices and comparison
             "Elo Win Forecast", "Statistical Win Forecast (Experimental)", "Kalshi prices",
-            "Paper budget preview", "Compare forecasts with Kalshi",
+            "Paper budget preview", "Compare forecasts with Kalshi", "Game insight", "Final recap",  # MM-AI-004
         ])
         self.assertIn("Paper budget preview", [h.value for h in app.subheader])  # a subheader, not a header
         self.assertEqual(self.contracts(app), ["212", "181"])  # IND at its own 47¢, CLE at 55¢
