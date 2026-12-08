@@ -449,14 +449,15 @@ def _final_claims(builder: _Builder, envelope: dict, final: dict) -> None:
             text = f"{owner} saved pick, {row['favorite']}, {outcome}."
         builder.add(claim, text, core=True)
     for row in rows:
-        builder.add(Claim("winner_probability", (row["id"], result["id"]), model=row["model"], team=winner,
-                          value=_percent(row["winner_probability"]), unit="percent"),
+        builder.add(Claim("winner_probability", (row["id"], row["forecast_id"], result["id"]),
+                          model=row["model"], team=winner, value=_percent(row["winner_probability"]), unit="percent"),
                     f"{_model_subject(row['model'])} had given the winner, {winner}, a "
                     f"{_percent(row['winner_probability'])}% chance as of its {_time(row['cutoff'])} cutoff.", core=True)
     for row in rows:
         brier = str(_quantize(Decimal(row["brier"]), "0.001"))
         owner = "Elo's" if row["model"] == ELO else "The experimental model's"
-        builder.add(Claim("brier", (row["id"], result["id"]), model=row["model"], value=brier, unit="brier"),
+        builder.add(Claim("brier", (row["id"], row["forecast_id"], result["id"]),
+                          model=row["model"], value=brier, unit="brier"),
                     f"{owner} Brier error for this game was {brier} (0 is perfect and 1 is the worst possible; one "
                     f"game says nothing about accuracy).")
 

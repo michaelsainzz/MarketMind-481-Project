@@ -25,7 +25,7 @@ resolved from Ollama when generating and when looking up), a fallback under
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -472,7 +472,7 @@ def recap_display(*, context_root: Path, store: InsightStore, game_id: str, mode
     of the same score also advances that time, beside the final), so an older
     or delayed read never undoes a correction. Only when the results hold no
     final for the game (for example, a feed outage) is the saved final used
-    alone.
+    alone, provided it had already been observed by the current as-of time.
     """
     records, _ = gc.saved_snapshots(context_root, game_id, mode)
     record = gc.select_snapshot(records, game_id=game_id, mode=mode)
@@ -480,12 +480,17 @@ def recap_display(*, context_root: Path, store: InsightStore, game_id: str, mode
         return Outcome(None, None, "No valid saved pregame evidence for this game.")
     final_path = Path(context_root) / game_id / mode / f"{record.sha256}.final.json"
     seen_path = final_path.with_name(f"{record.sha256}.final-seen.json")
+    now = now or datetime.now(timezone.utc)
     final, reason = gc.resolve_final(record, games, now=now)
     with _FINAL_LOCK:
         saved = None
         if final_path.is_file():
             try:
                 saved = gc.load_final(final_path)
+                if _observed(saved) > now:
+                    saved = None
+                    if reason == "final_not_available":
+                        reason = "final_observed_in_future"
             except gc.ContextError:
                 saved = None
         if final is None and reason == "final_not_available" and saved is not None:
