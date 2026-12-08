@@ -11,6 +11,8 @@ from dataclasses import replace
 from datetime import timedelta
 import json
 import os
+import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from tempfile import TemporaryDirectory
@@ -445,6 +447,8 @@ class RecapTest(Fixture):
         self.assertNotEqual(corrected.final.sha256, first.final.sha256)
         self.assertIsNone(corrected.insight)
         self.assertEqual(show([]).final.sha256, corrected.final.sha256)  # feed outage: saved final
+        # a different score observed at the same time as the saved final does not replace it
+        self.assertEqual(show([corrected_final(120, 101)]).final.sha256, corrected.final.sha256)
         # an older read of the superseded score (a stale cache) never undoes the correction
         self.assertEqual(show([synthetic_final(99, 101)]).final.sha256, corrected.final.sha256)
         final_file = next((self.ctx / GAME.game_id / "replay").glob("*.final.json"))
@@ -453,6 +457,42 @@ class RecapTest(Fixture):
         conflict = show([corrected_final(99, 104), corrected_final(120, 101)])
         self.assertEqual((conflict.final, conflict.final_reason), (None, "final_ambiguous"))
         self.assertEqual(client.generate_calls, 1)
+
+    def test_overlapping_renders_keep_the_newest_final(self):
+        self.replay(FakeClient())
+        show = lambda games: di.recap_display(context_root=self.ctx, store=self.store,  # noqa: E731
+                                              game_id=GAME.game_id, mode="replay", games=games, identity=None)
+        show([synthetic_final(99, 101)])  # saved: 99-101 at tipoff + 4 h
+        newer, older = corrected_final(99, 104, hours=7), corrected_final(99, 103, hours=6)
+        load, save = gc.load_final, gc.save_final
+        both_loaded = threading.Event()
+        loads = []
+
+        def slow_load(path):  # the first reader waits for a second (unless the second is locked out)
+            record = load(path)
+            loads.append(record)
+            if len(loads) == 1:
+                both_loaded.wait(0.5)
+            else:
+                both_loaded.set()
+            return record
+
+        def slow_save(root, final):  # the older correction's write finishes last
+            if final.envelope["final"]["away_score"] == 103:
+                time.sleep(0.2)
+            return save(root, final)
+
+        with patch.object(gc, "load_final", slow_load), patch.object(gc, "save_final", slow_save):
+            first = threading.Thread(target=show, args=([older],))
+            first.start()
+            time.sleep(0.05)
+            second = threading.Thread(target=show, args=([newer],))
+            second.start()
+            first.join()
+            second.join()
+        final_file = next((self.ctx / GAME.game_id / "replay").glob("*.final.json"))
+        self.assertEqual(gc.load_final(final_file).envelope["final"]["away_score"], 104)
+        self.assertEqual(show([]).final.envelope["final"]["away_score"], 104)
 
     def test_generate_recap_reconciles_results_at_the_click(self):
         self.replay(FakeClient())

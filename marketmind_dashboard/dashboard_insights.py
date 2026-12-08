@@ -30,6 +30,7 @@ import json
 import os
 from pathlib import Path
 import re
+import threading
 from tempfile import NamedTemporaryFile
 from typing import Any, Callable, Iterable
 
@@ -410,6 +411,11 @@ def saved_games(context_root: Path, mode: str) -> list[tuple[str, str]]:
     return [(game_id, label) for _, game_id, label in found]
 
 
+# Streamlit sessions are threads of one server process: one lock makes each final's
+# read-compare-write atomic, so overlapping renders keep the newest verified final.
+_FINAL_LOCK = threading.Lock()
+
+
 def _same_result(a: gc.ContextRecord, b: gc.ContextRecord) -> bool:
     keys = ("home_score", "away_score", "winner")
     return all(a.envelope["final"][k] == b.envelope["final"][k] for k in keys)
@@ -436,23 +442,24 @@ def recap_display(*, context_root: Path, store: InsightStore, game_id: str, mode
     if record is None:
         return Outcome(None, None, "No valid saved pregame evidence for this game.")
     final_path = Path(context_root) / game_id / mode / f"{record.sha256}.final.json"
-    saved = None
-    if final_path.is_file():
-        try:
-            saved = gc.load_final(final_path)
-        except gc.ContextError:
-            saved = None
     final, reason = gc.resolve_final(record, games, now=now)
-    if final is None and reason == "final_not_available" and saved is not None:
-        final, reason = saved, None
-    elif final is not None and saved is not None and (
-            _same_result(final, saved) or _observed(final) <= _observed(saved)):
-        final = saved  # the same result, or an older observation than the saved final
-    elif final is not None:
-        try:
-            gc.save_final(context_root, final)
-        except (gc.ContextError, OSError):
-            pass  # the verified final is still used for this render
+    with _FINAL_LOCK:
+        saved = None
+        if final_path.is_file():
+            try:
+                saved = gc.load_final(final_path)
+            except gc.ContextError:
+                saved = None
+        if final is None and reason == "final_not_available" and saved is not None:
+            final, reason = saved, None
+        elif final is not None and saved is not None and (
+                _same_result(final, saved) or _observed(final) <= _observed(saved)):
+            final = saved  # the same result, or an older observation than the saved final
+        elif final is not None:
+            try:
+                gc.save_final(context_root, final)
+            except (gc.ContextError, OSError):
+                pass  # the verified final is still used for this render
     if final is None:
         return Outcome(record, None, insights.FINAL_REASONS.get(reason, "The NBA final could not be verified."),
                        final_reason=reason)
