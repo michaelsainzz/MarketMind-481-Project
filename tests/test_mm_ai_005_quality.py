@@ -31,11 +31,14 @@ class QualityReportTest(unittest.TestCase):
                 self.assertLessEqual(case["model"]["statement_count"], case["template"]["statement_count"])
                 self.assertTrue(all(f["supported"] for f in case["model"]["findings"]))
         outcomes = {case["name"]: case["outcome"] for case in report["adverse"]}
-        self.assertTrue(set(outcomes.values()) <= {"rejected", "fallback", "abstained", "blocked"})
+        self.assertTrue(set(outcomes.values()) <= {"rejected", "fallback", "abstained", "blocked", "cache_verified"})
         self.assertEqual(outcomes["cached final observed in the future"], "abstained")
         self.assertEqual(outcomes["wrong YES contract"], "rejected")
+        late_input = next(case for case in report["adverse"] if case["name"] == "late input")
+        self.assertEqual(late_input["outcome"], "rejected")
+        self.assertEqual(late_input["reason"], "NBA history was observed after the forecast cutoff")
         self.assertEqual(outcomes["timeout"], "fallback")
-        self.assertEqual(outcomes["second display rerun"], "blocked")
+        self.assertEqual(outcomes["second display rerun"], "cache_verified")
 
     def test_report_denominators(self):
         report = self.report
@@ -48,10 +51,13 @@ class QualityReportTest(unittest.TestCase):
         self.assertEqual(counts["fallbacks"], sum(run["source"] == "fallback" for run in runs))
         self.assertEqual(counts["sample_runs"], 2 * counts["sample_size"])
         self.assertEqual(counts["adverse_cases"], sum(counts[key] for key in (
-            "rejections", "adverse_fallback_dispositions", "abstentions", "blocked", "adverse_accepted")))
+            "rejections", "adverse_fallback_dispositions", "abstentions", "blocked",
+            "cache_verified", "adverse_accepted")))
         cache_cases = [case for case in report["adverse"] if case["cache"] is not None]
         self.assertEqual(counts["cache_hits"] + counts["cache_misses"], len(cache_cases))
         self.assertEqual((counts["cache_hits"], counts["cache_misses"]), (2, 3))
+        self.assertEqual((counts["blocked"], counts["cache_verified"]), (6, 5))
+        self.assertTrue(all(case["outcome"] == "cache_verified" for case in cache_cases))
         self.assertTrue(all(run["latency_seconds"] >= 0 for run in runs))
 
     def test_readability_math(self):
@@ -104,7 +110,12 @@ class QualityReportTest(unittest.TestCase):
         output = io.StringIO()
         with patch.object(insights, "generate_insight", side_effect=tamper), redirect_stdout(output):
             self.assertEqual(insight_qa.main(["--json"]), 1)
-        self.assertGreater(json.loads(output.getvalue())["counts"]["unsupported"], 0)
+        report = json.loads(output.getvalue())
+        self.assertGreater(report["counts"]["unsupported"], 0)
+        table, separator, failures = insight_qa.render_markdown(report).partition("\n\n- Unsupported in ")
+        self.assertTrue(separator)
+        self.assertTrue(table.endswith("|"))
+        self.assertIn("999%", failures)
 
 
 class IndependentCheckerTest(unittest.TestCase):

@@ -12,14 +12,15 @@
 - Unsupported: 0
 - Notices checked: 141
 - Other failures: 0
-- Adverse cases: 29
+- Adverse cases: 30
 - Adverse accepted: 0
-- Rejections: 11
+- Rejections: 12
 - Sample fallbacks: 8
 - Fallbacks: 19
 - Adverse fallback dispositions: 2
 - Abstentions: 5
-- Blocked: 11
+- Blocked: 6
+- Cache verified: 5
 - Cache hits: 2
 - Cache misses: 3
 
@@ -116,6 +117,7 @@ Paired summary across 8 accepted selections. Each summary cell shows the mean [m
 | unavailable final | abstained | No verified NBA final is available for this game yet, so there is no recap. |
 | future final | abstained | The NBA final's observation time is in the future, so there is no recap. |
 | cross-game final envelope | rejected | the final does not belong to this snapshot: the snapshot is invalid: the final does not match its saved snapshot |
+| late input | rejected | NBA history was observed after the forecast cutoff |
 | save at tipoff | blocked | it is now at or after tipoff; no new pregame snapshot is saved |
 | save after tipoff | blocked | it is now at or after tipoff; no new pregame snapshot is saved |
 | wrong game at live save | blocked | the current game does not match the snapshot |
@@ -123,9 +125,9 @@ Paired summary across 8 accepted selections. Each summary cell shows the mean [m
 | stale quote | blocked | quote_stale |
 | inactive quote | blocked | no_active_ask |
 | wrong YES contract | rejected | an ask does not belong to this game's Kalshi contract |
-| cache hit | blocked | cached LLM insight reused without a request |
-| second display rerun | blocked | cached LLM insight reused without a request |
-| evidence cache invalidation | blocked | lookup missed for changed key |
-| model cache invalidation | blocked | lookup missed for changed key |
-| prompt-version cache invalidation | blocked | lookup missed for changed key |
+| cache hit | cache_verified | cached LLM insight reused without a request |
+| second display rerun | cache_verified | cached LLM insight reused without a request |
+| evidence cache invalidation | cache_verified | lookup missed for changed key |
+| model cache invalidation | cache_verified | lookup missed for changed key |
+| prompt-version cache invalidation | cache_verified | lookup missed for changed key |
 | cached final observed in the future | abstained | The NBA final's observation time is in the future, so there is no recap. |

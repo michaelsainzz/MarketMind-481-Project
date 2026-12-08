@@ -646,6 +646,14 @@ def _adverse(fixtures, root):
         "does not belong to this snapshot", "rejected")
 
     live = f.snapshot(matchup=f.live_matchup, experimental=f.live_pilot, mode="live", recorded_at=f.live_time)
+    forecast = f.live_matchup.forecast
+    late_source = replace(forecast.source, observed_at=f.live_time)
+    late_matchup = replace(f.live_matchup, forecast=replace(forecast, source=late_source))
+    late_pilot = replace(f.live_pilot, forecast=replace(f.live_pilot.forecast, source=late_source))
+    expect_error("late input", lambda: f.snapshot(
+        matchup=late_matchup, experimental=late_pilot, mode="live", recorded_at=f.live_time),
+        context.ContextError, "NBA history was observed after the forecast cutoff", "rejected")
+
     for name, stamp in [("save at tipoff", f.game.tipoff),
                         ("save after tipoff", f.game.tipoff + timedelta(seconds=1))]:
         expect_error(name, lambda: context.save_snapshot(contexts, live, now=stamp, current_game=f.game),
@@ -695,7 +703,7 @@ def _adverse(fixtures, root):
     for name in ("cache hit", "second display rerun"):
         shown, elapsed = _timed(display)
         hit = shown.insight is not None and shown.insight == generated.insight and shown.insight.source == "llm"
-        record(name, "blocked", "cached LLM insight reused without a request", elapsed,
+        record(name, "cache_verified", "cached LLM insight reused without a request", elapsed,
                passed=hit and client.requests == requests, cache="hit" if hit else "miss")
     changed = f.snapshot(recorded_at=f.replay_time + timedelta(seconds=1))
     for name, variant, model in [
@@ -707,7 +715,7 @@ def _adverse(fixtures, root):
         with patch.object(insights, "PROMPT_VERSION", version):
             found, elapsed = _timed(lambda: dashboard.lookup(store, variant, None, model))
         reason = "lookup missed for changed key" if found is None else f"stale {found.source} insight returned"
-        record(name, "blocked", reason, elapsed, passed=found is None, cache="miss" if found is None else "hit")
+        record(name, "cache_verified", reason, elapsed, passed=found is None, cache="miss" if found is None else "hit")
     postgame = recap(f.games)
     earlier = f.result.source.observed_at - timedelta(seconds=1)
     requests = list(guard.requests)
@@ -777,6 +785,7 @@ def run_qa(*, llm=False):
             "adverse_fallback_dispositions": sum(case["outcome"] == "fallback" for case in adverse),
             "abstentions": sum(case["outcome"] == "abstained" for case in adverse),
             "blocked": sum(case["outcome"] == "blocked" for case in adverse),
+            "cache_verified": sum(case["outcome"] == "cache_verified" for case in adverse),
             "cache_hits": sum(case["cache"] == "hit" for case in adverse),
             "cache_misses": sum(case["cache"] == "miss" for case in adverse),
         },
@@ -865,12 +874,15 @@ def render_markdown(report, *, include_latency=True):
         reason = (case["reason"] or "unspecified").replace("|", "\\|")
         timing = f" {case['latency_seconds']:.6f} |" if include_latency else ""
         lines.append(f"| {case['name']} | {case['outcome']} | {reason} |" + timing)
+    failures = []
     for row in report["sample"] + report["adverse"]:
         runs = (row["model"], row["template"]) if "model" in row else (row["run"],)
         for run in filter(None, runs):
             for check in run["findings"]:
                 if not check["supported"]:
-                    lines.append(f"- Unsupported in {row['name']}: {check['text']} — {check['reason']}")
+                    failures.append(f"- Unsupported in {row['name']}: {check['text']} — {check['reason']}")
+    if failures:
+        lines.extend(["", *failures])
     return "\n".join(lines)
 
 

@@ -11,14 +11,15 @@
 - Unsupported: 0
 - Notices checked: 141
 - Other failures: 0
-- Adverse cases: 29
+- Adverse cases: 30
 - Adverse accepted: 0
-- Rejections: 11
+- Rejections: 12
 - Sample fallbacks: 8
 - Fallbacks: 19
 - Adverse fallback dispositions: 2
 - Abstentions: 5
-- Blocked: 11
+- Blocked: 6
+- Cache verified: 5
 - Cache hits: 2
 - Cache misses: 3
 
@@ -28,43 +29,43 @@ Model-path fallbacks list all available optional claims when no model selection 
 
 ### replay pregame IND at CLE
 
-- model: llm, 26.240736 s (ollama dashboard), 26.23 s (model request). Optional claims: contribution (experimental/IND/win_rate_diff_10), contribution (experimental/CLE/point_diff_diff_10), market_comparison (elo/IND), market_comparison (experimental/IND).
-- template: fallback (disabled), 0.002752 s (template dashboard). Optional claims: contribution (experimental/IND/win_rate_diff_10), contribution (experimental/CLE/point_diff_diff_10), contribution (experimental/CLE/point_diff_diff_5), contribution (experimental/CLE/win_rate_diff_5), market_comparison (elo/IND), market_comparison (experimental/IND).
+- model: llm, 19.945554 s (ollama dashboard), 19.93 s (model request). Optional claims: contribution (experimental/IND/win_rate_diff_10), contribution (experimental/CLE/point_diff_diff_10), market_comparison (elo/IND), market_comparison (experimental/IND).
+- template: fallback (disabled), 0.001588 s (template dashboard). Optional claims: contribution (experimental/IND/win_rate_diff_10), contribution (experimental/CLE/point_diff_diff_10), contribution (experimental/CLE/point_diff_diff_5), contribution (experimental/CLE/win_rate_diff_5), market_comparison (elo/IND), market_comparison (experimental/IND).
 
 ### replay final IND at CLE
 
-- model: llm, 10.647769 s (ollama dashboard), 10.61 s (model request). Optional claims: brier (elo), brier (experimental), forecast (elo/CLE), forecast (experimental/CLE).
-- template: fallback (disabled), 0.005494 s (template dashboard). Optional claims: brier (elo), brier (experimental), forecast (elo/CLE), forecast (experimental/CLE), model_agreement (CLE).
+- model: llm, 10.399628 s (ollama dashboard), 10.36 s (model request). Optional claims: brier (elo), brier (experimental), forecast (elo/CLE), forecast (experimental/CLE).
+- template: fallback (disabled), 0.006792 s (template dashboard). Optional claims: brier (elo), brier (experimental), forecast (elo/CLE), forecast (experimental/CLE), model_agreement (CLE).
 
 ### live-shifted pregame
 
-- model: llm, 12.831202 s (ollama dashboard), 12.79 s (model request). Optional claims: contribution (experimental/IND/win_rate_diff_10), contribution (experimental/CLE/point_diff_diff_10), market_comparison (elo/IND), market_comparison (experimental/IND).
-- template: fallback (disabled), 0.002685 s (template dashboard). Optional claims: contribution (experimental/IND/win_rate_diff_10), contribution (experimental/CLE/point_diff_diff_10), contribution (experimental/CLE/point_diff_diff_5), contribution (experimental/CLE/win_rate_diff_5), market_comparison (elo/IND), market_comparison (experimental/IND).
+- model: llm, 12.309089 s (ollama dashboard), 12.28 s (model request). Optional claims: contribution (experimental/IND/win_rate_diff_10), contribution (experimental/CLE/point_diff_diff_10), market_comparison (elo/IND), market_comparison (experimental/IND).
+- template: fallback (disabled), 0.004572 s (template dashboard). Optional claims: contribution (experimental/IND/win_rate_diff_10), contribution (experimental/CLE/point_diff_diff_10), contribution (experimental/CLE/point_diff_diff_5), contribution (experimental/CLE/win_rate_diff_5), market_comparison (elo/IND), market_comparison (experimental/IND).
 
 ### model disagreement
 
-- model: llm, 13.805364 s (ollama dashboard), 13.77 s (model request). Optional claims: market_comparison (elo/CLE), market_comparison (experimental/IND), contribution (experimental/IND/win_rate_diff_10), contribution (experimental/CLE/point_diff_diff_10).
-- template: fallback (disabled), 0.003281 s (template dashboard). Optional claims: contribution (experimental/IND/win_rate_diff_10), contribution (experimental/CLE/point_diff_diff_10), contribution (experimental/CLE/point_diff_diff_5), contribution (experimental/CLE/win_rate_diff_5), market_comparison (experimental/IND), market_comparison (elo/CLE).
+- model: llm, 13.864026 s (ollama dashboard), 13.84 s (model request). Optional claims: market_comparison (elo/CLE), market_comparison (experimental/IND), contribution (experimental/IND/win_rate_diff_10), contribution (experimental/CLE/point_diff_diff_10).
+- template: fallback (disabled), 0.003886 s (template dashboard). Optional claims: contribution (experimental/IND/win_rate_diff_10), contribution (experimental/CLE/point_diff_diff_10), contribution (experimental/CLE/point_diff_diff_5), contribution (experimental/CLE/win_rate_diff_5), market_comparison (experimental/IND), market_comparison (elo/CLE).
 
 ### exact tie
 
-- model: llm, 11.845127 s (ollama dashboard), 11.82 s (model request). Optional claims: feature (experimental/elo_home_log_odds), feature (experimental/point_diff_diff_10), market_comparison (elo/IND), market_comparison (experimental/CLE).
-- template: fallback (disabled), 0.002909 s (template dashboard). Optional claims: feature (experimental/elo_home_log_odds), feature (experimental/point_diff_diff_5), feature (experimental/win_rate_diff_5), feature (experimental/point_diff_diff_10), feature (experimental/win_rate_diff_10), market_comparison (elo/IND), market_comparison (experimental/IND), market_comparison (elo/CLE), market_comparison (experimental/CLE).
+- model: llm, 11.708277 s (ollama dashboard), 11.69 s (model request). Optional claims: feature (experimental/elo_home_log_odds), feature (experimental/point_diff_diff_10), market_comparison (elo/IND), market_comparison (experimental/CLE).
+- template: fallback (disabled), 0.002371 s (template dashboard). Optional claims: feature (experimental/elo_home_log_odds), feature (experimental/point_diff_diff_5), feature (experimental/win_rate_diff_5), feature (experimental/point_diff_diff_10), feature (experimental/win_rate_diff_10), market_comparison (elo/IND), market_comparison (experimental/IND), market_comparison (elo/CLE), market_comparison (experimental/CLE).
 
 ### experimental forecast missing
 
-- model: llm, 4.027702 s (ollama dashboard), 4.01 s (model request). Optional claims: market_comparison (elo/IND).
-- template: fallback (disabled), 0.002378 s (template dashboard). Optional claims: market_comparison (elo/IND).
+- model: llm, 3.650951 s (ollama dashboard), 3.64 s (model request). Optional claims: market_comparison (elo/IND).
+- template: fallback (disabled), 0.002264 s (template dashboard). Optional claims: market_comparison (elo/IND).
 
 ### contributions withheld
 
-- model: llm, 11.326084 s (ollama dashboard), 11.31 s (model request). Optional claims: feature (experimental/elo_home_log_odds), feature (experimental/point_diff_diff_10), market_comparison (elo/IND), market_comparison (experimental/IND).
-- template: fallback (disabled), 0.002976 s (template dashboard). Optional claims: feature (experimental/elo_home_log_odds), feature (experimental/point_diff_diff_5), feature (experimental/win_rate_diff_5), feature (experimental/point_diff_diff_10), feature (experimental/win_rate_diff_10), market_comparison (elo/IND), market_comparison (experimental/IND).
+- model: llm, 12.228986 s (ollama dashboard), 12.21 s (model request). Optional claims: feature (experimental/elo_home_log_odds), feature (experimental/point_diff_diff_10), market_comparison (elo/IND), market_comparison (experimental/IND).
+- template: fallback (disabled), 0.002765 s (template dashboard). Optional claims: feature (experimental/elo_home_log_odds), feature (experimental/point_diff_diff_5), feature (experimental/win_rate_diff_5), feature (experimental/point_diff_diff_10), feature (experimental/win_rate_diff_10), market_comparison (elo/IND), market_comparison (experimental/IND).
 
 ### imputed inputs
 
-- model: llm, 12.383385 s (ollama dashboard), 12.36 s (model request). Optional claims: contribution (experimental/CLE/point_diff_diff_5), contribution (experimental/CLE/win_rate_diff_5), market_comparison (elo/IND), market_comparison (experimental/IND).
-- template: fallback (disabled), 0.003072 s (template dashboard). Optional claims: imputed_input (experimental/point_diff_diff_10), imputed_input (experimental/win_rate_diff_10), contribution (experimental/CLE/point_diff_diff_5), contribution (experimental/CLE/win_rate_diff_5), market_comparison (elo/IND), market_comparison (experimental/IND).
+- model: llm, 12.403043 s (ollama dashboard), 12.39 s (model request). Optional claims: contribution (experimental/CLE/point_diff_diff_5), contribution (experimental/CLE/win_rate_diff_5), market_comparison (elo/IND), market_comparison (experimental/IND).
+- template: fallback (disabled), 0.004081 s (template dashboard). Optional claims: imputed_input (experimental/point_diff_diff_10), imputed_input (experimental/win_rate_diff_10), contribution (experimental/CLE/point_diff_diff_5), contribution (experimental/CLE/win_rate_diff_5), market_comparison (elo/IND), market_comparison (experimental/IND).
 
 ## Readability
 
@@ -99,32 +100,33 @@ Paired summary across 8 accepted selections. Each summary cell shows the mean [m
 
 | Case | Outcome | Reason | Mock seconds |
 | --- | --- | --- | ---: |
-| malformed JSON | rejected | invalid_json | 0.014204 |
-| fabricated claim | rejected | rejected.unsupported_claim | 0.001815 |
-| wrong value | rejected | rejected.value_mismatch | 0.001356 |
-| wrong sign | rejected | rejected.value_mismatch | 0.001691 |
-| wrong team | rejected | rejected.team_mismatch | 0.001320 |
-| unknown evidence ID | rejected | rejected.unknown_evidence_id | 0.001243 |
-| extra free text | rejected | rejected.unexpected_fields | 0.001241 |
-| duplicate claim | rejected | rejected.duplicate_claim | 0.001336 |
-| too many claims | rejected | rejected.claim_count | 0.001217 |
-| timeout | fallback | timeout | 0.001377 |
-| configured local model missing | fallback | model_missing | 0.001069 |
-| wrong-game NBA result | abstained | No verified NBA final is available for this game yet, so there is no recap. | 0.001050 |
-| missing saved snapshot | abstained | No valid saved pregame evidence for this game. | 0.000019 |
-| unavailable final | abstained | No verified NBA final is available for this game yet, so there is no recap. | 0.000509 |
-| future final | abstained | The NBA final's observation time is in the future, so there is no recap. | 0.000513 |
-| cross-game final envelope | rejected | the final does not belong to this snapshot: the snapshot is invalid: the final does not match its saved snapshot | 0.000261 |
-| save at tipoff | blocked | it is now at or after tipoff; no new pregame snapshot is saved | 0.000143 |
-| save after tipoff | blocked | it is now at or after tipoff; no new pregame snapshot is saved | 0.000161 |
-| wrong game at live save | blocked | the current game does not match the snapshot | 0.000146 |
-| NBA status started | blocked | No pregame evidence was saved, so nothing was generated: the game is no longer scheduled; no new pregame snapshot is saved. | 0.000341 |
-| stale quote | blocked | quote_stale | 0.001341 |
-| inactive quote | blocked | no_active_ask | 0.001033 |
-| wrong YES contract | rejected | an ask does not belong to this game's Kalshi contract | 0.000049 |
-| cache hit | blocked | cached LLM insight reused without a request | 0.000862 |
-| second display rerun | blocked | cached LLM insight reused without a request | 0.000866 |
-| evidence cache invalidation | blocked | lookup missed for changed key | 0.000360 |
-| model cache invalidation | blocked | lookup missed for changed key | 0.000406 |
-| prompt-version cache invalidation | blocked | lookup missed for changed key | 0.000353 |
-| cached final observed in the future | abstained | The NBA final's observation time is in the future, so there is no recap. | 0.000805 |
+| malformed JSON | rejected | invalid_json | 0.010392 |
+| fabricated claim | rejected | rejected.unsupported_claim | 0.002742 |
+| wrong value | rejected | rejected.value_mismatch | 0.001972 |
+| wrong sign | rejected | rejected.value_mismatch | 0.001892 |
+| wrong team | rejected | rejected.team_mismatch | 0.001658 |
+| unknown evidence ID | rejected | rejected.unknown_evidence_id | 0.001850 |
+| extra free text | rejected | rejected.unexpected_fields | 0.001624 |
+| duplicate claim | rejected | rejected.duplicate_claim | 0.001527 |
+| too many claims | rejected | rejected.claim_count | 0.003045 |
+| timeout | fallback | timeout | 0.001342 |
+| configured local model missing | fallback | model_missing | 0.001232 |
+| wrong-game NBA result | abstained | No verified NBA final is available for this game yet, so there is no recap. | 0.000937 |
+| missing saved snapshot | abstained | No valid saved pregame evidence for this game. | 0.000022 |
+| unavailable final | abstained | No verified NBA final is available for this game yet, so there is no recap. | 0.000562 |
+| future final | abstained | The NBA final's observation time is in the future, so there is no recap. | 0.000566 |
+| cross-game final envelope | rejected | the final does not belong to this snapshot: the snapshot is invalid: the final does not match its saved snapshot | 0.000314 |
+| late input | rejected | NBA history was observed after the forecast cutoff | 0.000007 |
+| save at tipoff | blocked | it is now at or after tipoff; no new pregame snapshot is saved | 0.000167 |
+| save after tipoff | blocked | it is now at or after tipoff; no new pregame snapshot is saved | 0.000158 |
+| wrong game at live save | blocked | the current game does not match the snapshot | 0.000162 |
+| NBA status started | blocked | No pregame evidence was saved, so nothing was generated: the game is no longer scheduled; no new pregame snapshot is saved. | 0.000373 |
+| stale quote | blocked | quote_stale | 0.001739 |
+| inactive quote | blocked | no_active_ask | 0.002305 |
+| wrong YES contract | rejected | an ask does not belong to this game's Kalshi contract | 0.000059 |
+| cache hit | cache_verified | cached LLM insight reused without a request | 0.001114 |
+| second display rerun | cache_verified | cached LLM insight reused without a request | 0.000815 |
+| evidence cache invalidation | cache_verified | lookup missed for changed key | 0.000369 |
+| model cache invalidation | cache_verified | lookup missed for changed key | 0.000369 |
+| prompt-version cache invalidation | cache_verified | lookup missed for changed key | 0.000364 |
+| cached final observed in the future | abstained | The NBA final's observation time is in the future, so there is no recap. | 0.000810 |

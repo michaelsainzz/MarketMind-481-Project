@@ -300,4 +300,4 @@ The dashboard shows insights from a local cache and runs the local model only in
 
 ## December 7, 2026 — MM-AI-005 verifies rendered insights from source fields
 
-The QA checker independently recomputes claim values from saved source rows and checks the full rendered text. Intentional wording changes require updating both paths. The readability comparison measures the selection of fixed statements against the full template. The published evidence separates the scripted run and the one local Ollama run. See [MM-AI-005](tasks/MM-AI-005.md).
+The QA checker independently recomputes claim values from saved source rows and checks the full rendered text. Intentional wording changes require updating both paths. The readability comparison measures the selection of fixed statements against the full template. The published evidence separates the scripted run and the final local Ollama run. See [MM-AI-005](tasks/MM-AI-005.md).
