@@ -1,8 +1,8 @@
 # MM-AI-005 — Quality assurance
 
-- **Task ID / issue / PR** — MM-AI-005, assigned in the [Phase 1.5 plan](../product/PHASE-1-5.md). PR pending.
+- **Task ID / issue / PR** — MM-AI-005, assigned in the [Phase 1.5 plan](../product/PHASE-1-5.md). [PR #37](https://github.com/michaelsainzz/MarketMind-481-Project/pull/37).
 - **Human owner** — Michael Sainz.
-- **State** — In review (PR pending).
+- **State** — Complete — merged in [PR #37](https://github.com/michaelsainzz/MarketMind-481-Project/pull/37) after separate review (Gemini via agy).
 - **Goal** — Audit the integrated dashboard's saved pregame insights and final recaps, verify supported claims and failure behavior, and compare the readability of selected statements with the full template.
 - **Acceptance criteria** — Trace displayed claims to evidence and independently recompute numeric values. Require zero unsupported accepted factual claims. Check wrong games, late observations, stale quotes, missing data or model, invalid output, timeouts and cache behavior. Report denominators, dispositions, latency and paired readability for mock and real sample paths. Publish reproducible, public-data examples and obtain separate review before acceptance.
 - **Tool / model / version / settings** — Codex implemented the QA harness and this evidence pass. Claude coordinated and executed both real runs. Gemini via agy supplied the readability method. Exact coding-agent models and versions are unknown. QA used Python 3.11.4 with the project dashboard environment (Streamlit 1.67.0). The report records prompt `mm-ai-003.prompt.v1`, response `mm-ai-003.response.v1`, and insight `mm-ai-003.insight.v1`. Real inference used Ollama 0.40.21 with `qwen3.5:9b`, digest `d63f830f28d515fefea546f213fca7a75e9dd5176ef51a6deabc952d1c99a911`, on an Apple M4 with 16 GB RAM.
@@ -112,9 +112,9 @@ Codex ran these checks in the sandbox using Python 3.11.4 with `TMPDIR="$PWD/tmp
 
 - **Independent reviewer and findings** — Gemini via agy returned ACCEPT for `dbc8d39` with no blockers. Claude provided the full integrated diff because agy headless mode cannot run commands. The follow-up implemented all three suggestions: cache dispositions, a late-history input case, and Markdown spacing. agy re-reviewed the follow-up code diff and returned ACCEPT with no findings. Claude and Codex supplied the test and run evidence.
 - **Rework cycles / first-candidate accepted** — One follow-up. The first candidate was accepted with suggestions.
-- **Outcome** — In review (PR pending). Human review pending.
+- **Outcome** — Accepted by separate review (Gemini via agy, two rounds); merged with Michael's approval. Human review of the evidence pending.
 - **Cost / tokens** — Unknown.
-- **Final commit / PR** — PR pending.
+- **Final commit / PR** — reviewed code at 47705ae (follow-up re-reviewed); [PR #37](https://github.com/michaelsainzz/MarketMind-481-Project/pull/37).
 - **Limitations / next step** — The real runs cover the declared fixture sample. Claude will record the final revision and PR when opened.
 
 ## Orchestration evidence
