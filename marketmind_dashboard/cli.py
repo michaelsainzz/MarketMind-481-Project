@@ -6,6 +6,7 @@
     python -m marketmind_dashboard.cli paper --edge 0.05   # simulated paper trades
     python -m marketmind_dashboard.cli snapshot --replay --context-dir data/private/game-context
     python -m marketmind_dashboard.cli context --game 0022600319 --mode replay --schedule-file F
+    python -m marketmind_dashboard.cli insight --game 0022600319 --mode replay [--postgame] [--llm]
 
 All network reads are public, read-only GETs. ``--schedule-file`` takes a saved
 JSON object ``{"source_url": ..., "observed_at": ..., "payload": <schedule>}``
@@ -22,7 +23,8 @@ from pathlib import Path
 import sys
 from typing import Sequence
 
-from . import evaluation, experimental, game_context, live, paper, replay
+from . import evaluation, experimental, game_context, insights, live, paper, replay
+from .local_llm import OllamaClient
 from .models import DataError
 from .nba import fetch_schedule, load_saved_schedule
 
@@ -111,13 +113,18 @@ def _save_contexts(root: Path, matchups, *, mode, recorded_at, pilots, pilot_iss
         print(f"Saved game context {record.sha256[:16]} for {game.game_id} to {path}")
 
 
-def _context(args: argparse.Namespace) -> int:
+def _selected_context(args: argparse.Namespace) -> game_context.ContextRecord:
     records, skipped = game_context.saved_snapshots(args.context_dir, args.game, args.mode)
     record = game_context.select_snapshot(records, game_id=args.game, mode=args.mode)
     if skipped:
         print(f"Skipped {skipped} unreadable or mismatched snapshot file(s)")
     if record is None:
         raise DataError(f"no valid saved game context for {args.game} ({args.mode}) in {args.context_dir}")
+    return record
+
+
+def _context(args: argparse.Namespace) -> int:
+    record = _selected_context(args)
     envelope = record.envelope
     game = envelope["game"]
     print(f"Game context {record.sha256} ({envelope['provenance']}, recorded {envelope['recorded_at']})")
@@ -140,6 +147,28 @@ def _context(args: argparse.Namespace) -> int:
     result = final.envelope["final"]
     print(f"Final: {game['away']['code']} {result['away_score']} - {game['home']['code']} "
           f"{result['home_score']} (winner {result['winner']}); saved to {path}")
+    return 0
+
+
+def _insight(args: argparse.Namespace) -> int:
+    """One explicit insight for the selected saved snapshot; the model runs only with --llm."""
+    record = _selected_context(args)
+    final = None
+    if args.postgame:
+        path = args.context_dir / args.game / args.mode / f"{record.sha256}.final.json"
+        final = game_context.load_final(path) if path.exists() else None
+    client = OllamaClient.from_env() if args.llm else None
+    insight = insights.generate_insight(record, recap_type=insights.POSTGAME if args.postgame else insights.PREGAME,
+                                        final=final, client=client)
+    print(f"{insight.recap_type} insight for {args.game} ({args.mode}), evidence {insight.evidence_sha256[:16]}: "
+          f"{insight.source}" + (f" ({insight.model}, {insight.latency_seconds:.1f} s)"
+                                 if insight.latency_seconds is not None else f" ({insight.model})"))
+    if insight.reason_text:
+        print(f"  {insight.reason_text}")
+    for number, statement in enumerate(insight.statements, 1):
+        print(f"  {number}. {statement.text}")
+    for notice in insight.notices:
+        print(f"  Note: {notice.text}")
     return 0
 
 
@@ -210,6 +239,16 @@ def build_parser() -> argparse.ArgumentParser:
     context.add_argument("--schedule-file", type=Path, help="saved schedule JSON holding the final")
     context.add_argument("--resolve", action="store_true", help="fetch the NBA schedule to resolve the final")
     context.set_defaults(handler=_context)
+
+    insight = commands.add_parser("insight", help="explain a saved game context (pregame) or its saved final")
+    insight.add_argument("--game", required=True, help="official NBA game ID")
+    insight.add_argument("--mode", choices=evaluation.MODES, default="live")
+    insight.add_argument("--context-dir", type=Path, default=game_context.DEFAULT_CONTEXT_DIR)
+    insight.add_argument("--postgame", action="store_true", help="recap the saved final (see the context command)")
+    insight.add_argument("--llm", action="store_true",
+                         help="ask the local Ollama model (needs MARKETMIND_LLM_ENABLED=true); otherwise the "
+                              "deterministic summary is shown")
+    insight.set_defaults(handler=_insight)
 
     for name, handler, help_text in (
         ("evaluate", _evaluate, "score logged observations against NBA finals"),

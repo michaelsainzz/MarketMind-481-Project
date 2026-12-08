@@ -4,7 +4,7 @@
 
 | Owner | Priority | State | Rough effort | Dependencies |
 | --- | --- | --- | --- | --- |
-| Michael Sainz | P1 | Planned | 30–45 min | MM-AI-002 and MM-AI-003 |
+| Michael Sainz | P1 | Ready | 30–45 min | MM-AI-002 and MM-AI-003 |
 
 ## Codex assignment
 
