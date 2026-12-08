@@ -4,7 +4,7 @@
 
 | Owner | Priority | State | Rough effort | Dependencies |
 | --- | --- | --- | --- | --- |
-| Michael Sainz | P0 | Accepted by separate Codex review; awaiting merge | 45–60 min | MM-AI-001 and MM-AI-002 |
+| Michael Sainz | P0 | Accepted by separate Codex review in [PR #35](https://github.com/michaelsainzz/MarketMind-481-Project/pull/35); awaiting merge | 45–60 min | MM-AI-001 and MM-AI-002 |
 
 ## Codex assignment
 
@@ -79,7 +79,7 @@ Notes shown with it: replay backtest, experimental model status, contributions n
 
 ## Task record
 
-- Task ID / issue / PR: MM-AI-003 / PR on branch `feat/mm-ai-003-insight-generation` (number in STATUS once opened)
+- Task ID / issue / PR: MM-AI-003 / [PR #35](https://github.com/michaelsainzz/MarketMind-481-Project/pull/35)
 - Human owner: Michael Sainz
 - Goal: grounded pregame insights and postgame recaps from MM-AI-002 evidence through the MM-AI-001 client, with a faithful deterministic fallback.
 - Acceptance criteria (declared before coding): the acceptance checks above, read against contract steps 3–5 of the [Phase 1.5 plan](../product/PHASE-1-5.md). Michael asked for a separate Codex review that also verifies alignment with the overall goal.
@@ -96,5 +96,5 @@ Notes shown with it: replay backtest, experimental model status, contributions n
 - Rework cycles / first-candidate accepted: 1 rework cycle; first candidate not accepted.
 - Outcome: accepted by separate review; awaiting Michael's merge decision.
 - Cost / tokens: unknown.
-- Final commit / PR: reviewed code at 1c670c1; PR link in STATUS.
+- Final commit / PR: reviewed code at 1c670c1; [PR #35](https://github.com/michaelsainzz/MarketMind-481-Project/pull/35).
 - Limitations / next step: The model only adds and orders optional claims; v1 shows no model-written prose, so the LLM's added value over the fallback is choosing which further facts to show. MM-AI-005 should compare readability. Output is not guaranteed identical across runs: in the first design (8 claims), 1 of 3 pregame runs chose differently despite temperature 0 and a fixed seed; in the final design 6 of 6 runs matched. MM-AI-004's cache pins what a user sees. Latency on the M4 is about 8 s warm and 13–19 s cold for pregame, 6 s warm and 10–11 s cold for postgame; output (222–287 tokens) fits the client's 512-token default. Elo has no input breakdown because its ratings are not captured. English only. Next: MM-AI-004 wires `generate_insight` and `cache_key` into the matchup view.
