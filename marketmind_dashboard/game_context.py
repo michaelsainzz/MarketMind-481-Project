@@ -1148,6 +1148,15 @@ def _check_final(final: ContextRecord, snapshot: ContextRecord) -> None:
              "the final results do not follow from the saved forecasts")
 
 
+def check_final(final: ContextRecord, snapshot: ContextRecord) -> None:
+    """Raise :class:`ContextError` unless ``final`` is a valid final derived from ``snapshot``."""
+    validate(final)
+    validate(snapshot)
+    if final.kind != "final" or snapshot.kind != "pregame":
+        raise ContextError("expected a final record and its pregame snapshot")
+    _check_final(final, snapshot)
+
+
 def save_final(root: Path, final: ContextRecord) -> Path:
     """Save a final beside the saved snapshot it resolves; that snapshot must exist and match."""
     validate(final)
