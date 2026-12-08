@@ -338,18 +338,21 @@ def generate_pregame(matchup: Matchup, *, mode: str, pilot: tuple, frozen, decis
     result, issue = pilot
     decision_time, decision_issue = decision
     record = None
-    if mode == "replay":
-        records, _ = gc.saved_snapshots(context_root, game.game_id, mode)
-        record = gc.select_snapshot(records, game_id=game.game_id, mode=mode)
-    if record is None:
-        try:
+    try:
+        if mode == "replay":
+            records, _ = gc.saved_snapshots(context_root, game.game_id, mode)
+            record = gc.select_snapshot(records, game_id=game.game_id, mode=mode)
+        if record is None:
             record = gc.build_pregame(matchup, mode=mode, recorded_at=now(), experimental=result,
                                       experimental_issue=issue, frozen=frozen,
                                       decision_time=decision_time if mode == "replay" else None,
                                       decision_issue=decision_issue if mode == "replay" else None)
             gc.save_snapshot(context_root, record, now=now(), current_game=game)
-        except gc.ContextError as exc:
-            return Outcome(None, None, f"No pregame evidence was saved, so nothing was generated: {exc}.")
+    except gc.ContextError as exc:
+        return Outcome(None, None, f"No pregame evidence was saved, so nothing was generated: {exc}.")
+    except OSError as exc:
+        return Outcome(None, None, "No pregame evidence was saved, so nothing was generated: the evidence "
+                                   f"could not be read or written ({exc.strerror or type(exc).__name__}).")
     insight = _generate(store, record, None, client)
     return Outcome(record, insight, historical=is_historical(record, now(), game))
 
@@ -456,8 +459,11 @@ def generate_recap_now(*, context_root: Path, store: InsightStore, game_id: str,
     The final shown when the button was drawn may since have been corrected or
     contradicted; only a final that verifies now is used, otherwise nothing is sent.
     """
-    current = recap_display(context_root=context_root, store=store, game_id=game_id, mode=mode,
-                            games=games, identity=None, now=now)
+    try:
+        current = recap_display(context_root=context_root, store=store, game_id=game_id, mode=mode,
+                                games=games, identity=None, now=now)
+    except (gc.ContextError, OSError) as exc:
+        return Outcome(None, None, f"The saved game could not be read, so nothing was generated: {exc}.")
     return generate_recap(current, store=store, client=client)
 
 

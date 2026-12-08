@@ -585,14 +585,22 @@ def _load_results(games_loader) -> list[Game]:
 
 
 def _on_recap(state_key: str, mode: str, game_id: str, games_loader) -> None:
-    """Re-reconcile the snapshot and NBA results at the click, so a corrected or conflicting final is never used."""
+    """Reconcile the snapshot with a fresh read of the NBA results at the click.
+
+    A verified correction is used, conflicting results withhold the recap, and a
+    saved final is used alone only when the results hold no final for the game.
+    """
     st.session_state[state_key] = di.generate_recap_now(
         context_root=CONTEXT_DIR, store=_store(), game_id=game_id, mode=mode,
         games=_load_results(games_loader), client=di.client_from_env())
 
 
-def render_recaps(mode: str, games_loader) -> None:
-    """Final recaps for previously saved games; generated only on an explicit click."""
+def render_recaps(mode: str, games_loader, fresh_loader=None) -> None:
+    """Final recaps for previously saved games; generated only on an explicit click.
+
+    ``games_loader`` may be cached for display; ``fresh_loader`` (default: the same)
+    is read again when a recap is generated.
+    """
     with st.container(border=True, key="mm-recap"):
         st.header("Final recap")
         try:
@@ -621,7 +629,7 @@ def render_recaps(mode: str, games_loader) -> None:
                      else None if shown.insight is not None else "Generate recap")
             if label:
                 st.button(label, key=f"mm-recap-generate-{mode}-{game_id}", on_click=_on_recap,
-                          args=(state_key, mode, game_id, games_loader))
+                          args=(state_key, mode, game_id, fresh_loader or games_loader))
         render_insight_outcome(shown, empty="Not generated yet.")
 
 
@@ -631,6 +639,11 @@ def replay_results() -> list[Game]:
 
 def live_results() -> list[Game]:
     return list(elo_history().games)
+
+
+def live_results_now() -> list[Game]:
+    """An uncached read of the NBA season results, for a recap click."""
+    return list(fetch_schedule().games)
 
 
 def show_replay() -> None:
@@ -658,7 +671,7 @@ def replay_experimental(
 @st.fragment(run_every=LIVE_REFRESH_SECONDS)
 def show_live() -> None:
     show_live_slate()
-    render_recaps("live", live_results)  # saved games stay reachable without today's slate
+    render_recaps("live", live_results, live_results_now)  # reachable without today's slate
 
 
 def show_live_slate() -> None:

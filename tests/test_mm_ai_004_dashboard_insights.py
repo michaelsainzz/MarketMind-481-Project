@@ -323,6 +323,17 @@ class LiveGateTest(Fixture):
         self.assertEqual(shown.record, expected)
 
 
+    def test_unwritable_evidence_store_sends_nothing(self):
+        for mode in ("live", "replay"):
+            with self.subTest(mode), patch.object(gc, "save_snapshot", side_effect=PermissionError(13, "denied")):
+                client = FakeClient()
+                outcome = (self.live(client, Clock(CUTOFF + timedelta(seconds=2))) if mode == "live"
+                           else self.replay(client))
+                self.assertIsNone(outcome.insight)
+                self.assertIn("could not be read or written (denied)", outcome.message)
+                self.assertEqual(client.generate_calls, 0)
+
+
 class NoOllamaTest(Fixture):
     def test_unavailable_model_falls_back_without_inference(self):
         cases = [
@@ -663,4 +674,39 @@ class DashboardTest(Fixture):
             self.assertEqual(client.tags_calls, calls + 1)
             self.assertIn("historical, not current", self.markdown(app))
             self.assertNotIn("Retry with local model", [b.label for b in app.button])
+        self.assertEqual(client.generate_calls, 1)
+
+    def test_unwritable_evidence_keeps_the_page_working(self):
+        client = FakeClient()
+        with patch.object(gc, "save_snapshot", side_effect=PermissionError(13, "denied")):
+            app = self.open(client)
+            app = self.click(app, client, "Generate insight")
+        self.assertFalse(app.exception)
+        self.assertIn("could not be read or written", "\n".join(i.value for i in app.info))
+        headers = [h.value for h in app.header]
+        for panel in ("Elo Win Forecast", "Kalshi prices", "Compare forecasts with Kalshi", "Game insight"):
+            self.assertIn(panel, headers)
+        self.assertEqual(client.generate_calls, 0)
+
+    def test_live_recap_click_reads_fresh_results_despite_the_display_cache(self):
+        self.live(FakeClient(), Clock(CUTOFF + timedelta(seconds=2)))  # a saved live game (Dec 1)
+        history = nba.load_saved_schedule(RESULTS)
+        upstream = {"game": synthetic_final(99, 101)}
+
+        def schedule(**_):
+            return replace(history, games=(upstream["game"],))
+
+        client = FakeClient()
+        from tests.test_nba_003_dashboard import forecast_slate
+        with patch.object(live, "load_live_slate", lambda **_: replace(forecast_slate(), matchups=())), \
+                patch.object(nba, "fetch_schedule", schedule), \
+                patch.object(di, "client_from_env", lambda: client):
+            app = AppTest.from_file(str(APP), default_timeout=20).run()
+            app.sidebar.radio[0].set_value("Live today").run()
+            self.assertIn("Generate recap", [b.label for b in app.button])  # verified 99-101 (cached display)
+            upstream["game"] = synthetic_final(99, 104)  # NBA corrects the score; display cache still warm
+            next(b for b in app.button if b.label == "Generate recap").click().run()
+            self.assertFalse(app.exception)
+            text = self.markdown(app)
+        self.assertIn("\\(IND\\) 104, Cleveland Cavaliers \\(CLE\\) 99", text)  # the corrected final
         self.assertEqual(client.generate_calls, 1)
