@@ -54,7 +54,7 @@ December 4 decision on shipping the reviewed coefficients.
 | [MM-AI-001 — Local LLM integration](tasks/MM-AI-001.md) | Install Ollama on the development machine, configure Qwen 3.5 9B and implement a Python client with bounded requests and error handling. | 30–45 min | Python 3.11+ | Complete in [PR #32](https://github.com/michaelsainzz/MarketMind-481-Project/pull/32), Codex-accepted |
 | [MM-AI-002 — Game context builder](tasks/MM-AI-002.md) | Aggregate Elo, experimental logistic forecasts, eligible market prices and available feature contributions into versioned JSON. | 45–60 min | NBA-003, NBA-006 and MM-908 | Complete in [PR #33](https://github.com/michaelsainzz/MarketMind-481-Project/pull/33), Codex-accepted |
 | [MM-AI-003 — Insight generation](tasks/MM-AI-003.md) | Create pregame and postgame prompts, structured responses and factual grounding rules. | 45–60 min | MM-AI-001 and MM-AI-002 | Complete in [PR #35](https://github.com/michaelsainzz/MarketMind-481-Project/pull/35), Codex-accepted |
-| [MM-AI-004 — Dashboard integration](tasks/MM-AI-004.md) | Display, generate and cache pregame insights and final recaps in the existing game dashboard. | 30–45 min | MM-AI-002 and MM-AI-003 | Ready |
+| [MM-AI-004 — Dashboard integration](tasks/MM-AI-004.md) | Display, generate and cache pregame insights and final recaps in the existing game dashboard. | 30–45 min | MM-AI-002 and MM-AI-003 | In review |
 | [MM-AI-005 — Quality assurance](tasks/MM-AI-005.md) | Test upcoming and completed games, numerical accuracy, hallucinations and missing-data handling end to end. | 30–60 min | MM-AI-001 through MM-AI-004 | Planned |
 
 ## Pre-Phase 2 queue (Deferred)
