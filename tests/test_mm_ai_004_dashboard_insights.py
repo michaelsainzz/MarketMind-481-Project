@@ -12,6 +12,7 @@ from datetime import timedelta
 import json
 import os
 from pathlib import Path
+from types import SimpleNamespace
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -21,7 +22,7 @@ from marketmind_dashboard.local_llm import (
     FailureKind, GenerationFailure, GenerationResult, InstalledModel, LocalLLMConfig,
 )
 from tests.test_mm_ai_002_game_context import (
-    CUTOFF, DECISION, FROZEN, GAME, MATCHUP, PILOT, RESULTS, final_games, live_inputs,
+    CUTOFF, DECISION, FROZEN, GAME, MATCHUP, PILOT, RESULTS, final_games, live_inputs, synthetic_final,
 )
 
 DIGEST = "d63f830f28d5" + "0" * 52
@@ -88,10 +89,10 @@ class Fixture(unittest.TestCase):
                                    decision=(DECISION, None), context_root=self.ctx, store=self.store,
                                    client=client, now=Clock(GAME.tipoff + timedelta(days=days)), **kwargs)
 
-    def live(self, client, clock):
+    def live(self, client, clock, **kwargs):
         matchup, pilot = live_inputs()
         return di.generate_pregame(matchup, mode="live", pilot=(pilot, None), frozen=FROZEN,
-                                   context_root=self.ctx, store=self.store, client=client, now=clock)
+                                   context_root=self.ctx, store=self.store, client=client, now=clock, **kwargs)
 
     def entries(self):
         return sorted(p.name for p in self.store.root.glob("*.json"))
@@ -212,18 +213,19 @@ class StoreBoundsTest(Fixture):
             entry = json.loads(original)
             edit(entry)
             path.write_text(json.dumps(entry))
-            self.assertIsNone(self.store.get(key, catalog))
+            self.assertIsNone(self.store.get(key, catalog, identity=identity))
         path.write_text(original)
-        self.assertIsNotNone(self.store.get(key, catalog))
+        self.assertIsNotNone(self.store.get(key, catalog, identity=identity))
+        self.assertIsNone(self.store.get(key, catalog))  # an LLM answer needs the model it is keyed to
         with patch.object(di, "MAX_ENTRY_BYTES", len(original) - 1):  # oversized on disk
-            self.assertIsNone(self.store.get(key, catalog))
+            self.assertIsNone(self.store.get(key, catalog, identity=identity))
         path.write_text("{not json")
-        self.assertIsNone(self.store.get(key, catalog))
+        self.assertIsNone(self.store.get(key, catalog, identity=identity))
         path.unlink()
         target = self.tmp / "elsewhere.json"
         target.write_text(original)
         path.symlink_to(target)
-        self.assertIsNone(self.store.get(key, catalog))
+        self.assertIsNone(self.store.get(key, catalog, identity=identity))
 
 
     def test_fallback_entry_must_show_every_claim(self):
@@ -281,6 +283,45 @@ class LiveGateTest(Fixture):
         self.assertEqual(client.generate_calls, 0)
 
 
+    def test_fresh_nba_status_closes_the_gate_before_scheduled_tipoff(self):
+        clock = Clock(CUTOFF + timedelta(seconds=2))  # well before the scheduled tipoff
+        early = replace(GAME, status=2, status_text="Q1")
+        for status, label in ((lambda: early, "started early"), (lambda: None, "not on the scoreboard"),
+                              (lambda: (_ for _ in ()).throw(OSError("offline")), "unreadable")):
+            with self.subTest(label):
+                client = FakeClient()
+                outcome = self.live(client, clock, status=status)
+                self.assertIsNone(outcome.insight)
+                self.assertEqual((client.generate_calls, client.tags_calls), (0, 0))
+                self.assertFalse((self.ctx / GAME.game_id / "live").exists())
+        client = FakeClient()
+        outcome = self.live(client, clock, status=lambda: GAME)  # still scheduled: proceeds
+        self.assertEqual(outcome.insight.source, "llm")
+
+    def test_live_retry_rechecks_nba_status(self):
+        clock = Clock(CUTOFF + timedelta(seconds=2))
+        down = FakeClient(failure=GenerationFailure(FailureKind.TIMEOUT, "slow"))
+        record = self.live(down, clock).record
+        client = FakeClient()
+        for status in (lambda: replace(GAME, status=2), lambda: None):
+            refused = di.retry(record, store=self.store, client=client, now=clock, game=GAME, status=status)
+            self.assertIsNone(refused.insight)
+        self.assertEqual(client.generate_calls, 0)
+        done = di.retry(record, store=self.store, client=client, now=clock, game=GAME, status=lambda: GAME)
+        self.assertEqual(done.insight.source, "llm")
+
+    def test_display_shows_the_selected_latest_snapshot(self):
+        client = FakeClient()
+        first = self.live(client, Clock(CUTOFF + timedelta(seconds=2))).record
+        later = self.live(client, Clock(CUTOFF + timedelta(minutes=30))).record  # e.g. another session
+        self.assertNotEqual(first.sha256, later.sha256)
+        shown = di.pregame_display(context_root=self.ctx, store=self.store, game=GAME, mode="live",
+                                   identity=di.model_identity(client)[0], now=CUTOFF + timedelta(minutes=31))
+        expected = gc.select_snapshot(gc.saved_snapshots(self.ctx, GAME.game_id, "live")[0],
+                                      game_id=GAME.game_id, mode="live")
+        self.assertEqual(shown.record, expected)
+
+
 class NoOllamaTest(Fixture):
     def test_unavailable_model_falls_back_without_inference(self):
         cases = [
@@ -297,6 +338,48 @@ class NoOllamaTest(Fixture):
                 self.assertEqual((outcome.insight.source, outcome.insight.reason), ("fallback", reason))
                 self.assertEqual((client.generate_calls, client.tags_calls), (0, tags))
                 self.assertIn("64.4% chance", outcome.insight.statements[0].text)
+
+    def test_model_identity_is_checked_only_with_saved_evidence_and_briefly(self):
+        def never():
+            raise AssertionError("no saved evidence: the model must not be checked")
+        shown = di.pregame_display(context_root=self.ctx, store=self.store, game=GAME, mode="replay",
+                                   identity=never, now=GAME.tipoff)
+        self.assertIsNone(shown.record)
+        self.replay(FakeClient())
+        shown = di.recap_display(context_root=self.ctx, store=self.store, game_id=GAME.game_id, mode="replay",
+                                 games=[], identity=never)  # no verified final: nothing to look up
+        self.assertIsNone(shown.final)
+        with patch.dict(os.environ, {"MARKETMIND_LLM_ENABLED": "true", "MARKETMIND_OLLAMA_TIMEOUT_SECONDS": "120"}):
+            client = di.client_from_env()
+        self.assertEqual(client.config.timeout_seconds, 120)
+        brief = di.identity_client(client)
+        self.assertEqual((brief.config.timeout_seconds, brief.config.model), (di.IDENTITY_TIMEOUT_SECONDS,
+                                                                              client.config.model))
+
+    def test_cached_labels_come_from_codes_and_the_installed_model(self):
+        down = FakeClient(failure=GenerationFailure(FailureKind.TIMEOUT, "slow"))
+        record = self.replay(down).record
+        catalog = insights.build_catalog(record)
+        key = di._key(catalog, insights.DETERMINISTIC_MODEL)
+        path = self.store.root / f"{key}.json"
+        entry = json.loads(path.read_text())
+        entry["insight"]["reason_text"] = "The model says buy CLE now."
+        path.write_text(json.dumps(entry))
+        self.assertEqual(self.store.get(key, catalog).reason_text, insights.FALLBACK_REASONS["timeout"])
+        entry["insight"]["reason"] = "made_up"
+        path.write_text(json.dumps(entry))
+        self.assertIsNone(self.store.get(key, catalog))
+        # an LLM entry claiming another model is rejected for the installed one
+        client = FakeClient()
+        identity, _ = di.model_identity(client)
+        di.retry(record, store=self.store, client=client, now=Clock(GAME.tipoff))
+        key = di._key(catalog, identity)
+        path = self.store.root / f"{key}.json"
+        self.assertEqual(self.store.get(key, catalog, identity=identity).model, "qwen3.5:9b")
+        entry = json.loads(path.read_text())
+        entry["insight"]["model"] = "gpt-5"
+        path.write_text(json.dumps(entry))
+        self.assertIsNone(self.store.get(key, catalog, identity=identity))
 
     def test_real_client_from_default_environment_is_off(self):
         with patch.dict(os.environ, {}, clear=True):
@@ -323,6 +406,32 @@ class RecapTest(Fixture):
         again = di.recap_display(context_root=self.ctx, store=self.store, game_id=GAME.game_id, mode="replay",
                                  games=[], identity=identity)  # final read from disk, recap from cache
         self.assertEqual(again.insight, made.insight)
+        self.assertEqual(client.generate_calls, 1)
+
+    def test_saved_final_is_reconciled_with_nba_results(self):
+        self.replay(FakeClient())
+        client = FakeClient()
+        identity, _ = di.model_identity(client)
+
+        def show(games):
+            return di.recap_display(context_root=self.ctx, store=self.store, game_id=GAME.game_id,
+                                    mode="replay", games=games, identity=identity)
+
+        first = show([synthetic_final(99, 101)])
+        made = di.generate_recap(first, store=self.store, client=client)
+        # the same result observed again keeps the saved final and its cached recap
+        later = synthetic_final(99, 101, source=replace(synthetic_final().source,
+                                                        observed_at=GAME.tipoff + timedelta(hours=6)))
+        same = show([later])
+        self.assertEqual((same.final.sha256, same.insight), (first.final.sha256, made.insight))
+        # a corrected score is a new final and a new recap (same snapshot, different final hash)
+        corrected = show([synthetic_final(99, 104)])
+        self.assertNotEqual(corrected.final.sha256, first.final.sha256)
+        self.assertIsNone(corrected.insight)
+        self.assertEqual(show([]).final.sha256, corrected.final.sha256)  # feed outage: saved final
+        # conflicting finals withhold the recap even though one is saved
+        conflict = show([synthetic_final(99, 104), synthetic_final(120, 101)])
+        self.assertEqual((conflict.final, conflict.final_reason), (None, "final_ambiguous"))
         self.assertEqual(client.generate_calls, 1)
 
     def test_no_final_means_no_recap_and_no_request(self):
@@ -442,3 +551,27 @@ class DashboardTest(Fixture):
             self.assertIn("No saved pregame insight for this game.", self.captions(app))
             app.run()
         self.assertEqual(client.generate_calls, 0)
+
+    def test_live_insight_turns_historical_on_the_next_render_after_tipoff(self):
+        from tests.test_nba_003_dashboard import forecast_slate
+        matchup, _ = live_inputs()
+        slate = replace(forecast_slate(), matchups=(matchup,))
+        clock = Clock(CUTOFF + timedelta(seconds=2))
+        client = FakeClient(failure=GenerationFailure(FailureKind.TIMEOUT, "slow"))
+        board = SimpleNamespace(games=(GAME,))
+        with patch.object(live, "load_live_slate", lambda **_: slate), \
+                patch.object(live, "utc_now", clock), \
+                patch.object(nba, "fetch_scoreboard", lambda **_: board), \
+                patch.object(di, "client_from_env", lambda: client):
+            app = AppTest.from_file(str(APP), default_timeout=20).run()
+            app.sidebar.radio[0].set_value("Live today").run()
+            next(b for b in app.button if b.label == "Generate insight").click().run()
+            self.assertFalse(app.exception)
+            self.assertIn("Retry with local model", [b.label for b in app.button])
+            self.assertNotIn("historical, not current", self.markdown(app))
+            clock.now = GAME.tipoff + timedelta(seconds=1)  # the cached slate still says scheduled
+            app.run()
+            self.assertIn("historical, not current", self.markdown(app))
+            self.assertNotIn("Retry with local model", [b.label for b in app.button])
+            self.assertTrue(next(b for b in app.button if b.label == "Generate insight").disabled)
+        self.assertEqual(client.generate_calls, 1)

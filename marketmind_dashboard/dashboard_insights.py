@@ -24,7 +24,7 @@ resolved from Ollama when generating and when looking up), a fallback under
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 import json
 import os
@@ -35,7 +35,7 @@ from typing import Any, Callable, Iterable
 
 from . import game_context as gc
 from . import insights
-from .local_llm import FailureKind, GenerationFailure, OllamaClient, same_model_tag
+from .local_llm import FailureKind, GenerationFailure, LocalLLMConfigError, OllamaClient, same_model_tag
 from .models import Game, Matchup
 
 
@@ -43,6 +43,7 @@ DEFAULT_INSIGHT_DIR = Path("data/private/insights")
 CACHE_VERSION = "mm-ai-004.insight-cache.v1"
 MAX_ENTRIES = 500
 MAX_ENTRY_BYTES = 256 * 1024
+IDENTITY_TIMEOUT_SECONDS = 3.0  # the /api/tags check runs during a render, so it must fail fast
 _KEY = re.compile(r"[0-9a-f]{64}")
 
 
@@ -53,13 +54,16 @@ class InsightCacheError(ValueError):
 # --------------------------------------------------------------------------- cached insights
 
 
-def insight_from_dict(catalog: insights.Catalog, data: Any) -> insights.Insight:
+def insight_from_dict(catalog: insights.Catalog, data: Any, *, identity: str | None = None) -> insights.Insight:
     """Rebuild a cached insight from ``Insight.as_dict`` output, or raise ``InsightError``.
 
     Every claim must be in ``catalog`` and is re-rendered from it; the order must
     be a valid outcome for its source (core then 1-4 distinct optional claims for
     ``llm``; every catalog claim for ``fallback``); notices, hashes and versions
-    must match what this code would produce today.
+    must match what this code would produce today. Nothing displayed is taken
+    from the file as written: a fallback's reason text comes from its reason
+    code, and an ``llm`` entry is accepted only for ``identity`` (``tag@digest``)
+    and labeled with that tag.
     """
     def require(condition: object, message: str) -> None:
         if not condition:
@@ -96,15 +100,22 @@ def insight_from_dict(catalog: insights.Catalog, data: Any) -> insights.Insight:
                     for n in data.get("notices", []) if isinstance(n, dict)
                     and isinstance(n.get("evidence"), list))
     require(notices == catalog.notices, "notices")
+    if source == "fallback":
+        reason = data.get("reason")
+        require(reason in insights.FALLBACK_REASONS, "fallback reason")
+        reason_text, model = insights.FALLBACK_REASONS[reason], None
+    else:
+        tag = identity.split("@", 1)[0] if identity else None
+        require(tag is not None and data.get("reason") is None and isinstance(data.get("model"), str)
+                and same_model_tag(data["model"], tag), "model")
+        reason, reason_text, model = None, None, data["model"]
     latency = data.get("latency_seconds")
-    text_or_none = (lambda v: v if v is None or isinstance(v, str) else None)
     return insights.Insight(
         recap_type=catalog.recap_type, source=source,
         statements=tuple(insights.Statement(claim, catalog.text[claim]) for claim in claims),
         notices=catalog.notices, evidence_sha256=catalog.evidence_sha256, final_sha256=catalog.final_sha256,
-        catalog_sha256=catalog.sha256, reason=text_or_none(data.get("reason")),
-        reason_text=text_or_none(data.get("reason_text")), requested_model=text_or_none(data.get("requested_model")),
-        model=text_or_none(data.get("model")),
+        catalog_sha256=catalog.sha256, reason=reason, reason_text=reason_text, requested_model=model,
+        model=model,
         latency_seconds=latency if isinstance(latency, (int, float)) and not isinstance(latency, bool) else None)
 
 
@@ -122,8 +133,8 @@ class InsightStore:
             raise InsightCacheError("invalid cache key")
         return self.root / f"{key}.json"
 
-    def get(self, key: str, catalog: insights.Catalog) -> insights.Insight | None:
-        """The cached insight for ``key`` if it is still valid for ``catalog``; otherwise None."""
+    def get(self, key: str, catalog: insights.Catalog, *, identity: str | None = None) -> insights.Insight | None:
+        """The cached insight for ``key`` if it is still valid for ``catalog`` (and ``identity``); otherwise None."""
         path = self._path(key)
         try:
             if self.root.is_symlink() or path.is_symlink() or not path.is_file():
@@ -133,7 +144,7 @@ class InsightStore:
             entry = json.loads(path.read_bytes())
             if not isinstance(entry, dict) or entry.get("cache_version") != CACHE_VERSION or entry.get("key") != key:
                 return None
-            return insight_from_dict(catalog, entry.get("insight"))
+            return insight_from_dict(catalog, entry.get("insight"), identity=identity)
         except (OSError, ValueError, TypeError, KeyError, insights.InsightError):
             return None
 
@@ -160,8 +171,12 @@ class InsightStore:
             except BaseException:
                 temporary.unlink(missing_ok=True)
                 raise
-        os.chmod(temporary, 0o600)
-        os.replace(temporary, path)
+        try:
+            os.chmod(temporary, 0o600)
+            os.replace(temporary, path)
+        except BaseException:
+            temporary.unlink(missing_ok=True)
+            raise
         self._prune(keep=path)
         return path
 
@@ -191,6 +206,17 @@ class _Unavailable:
 def client_from_env() -> OllamaClient:
     """The configured local client (off unless ``MARKETMIND_LLM_ENABLED`` is true). Makes no request."""
     return OllamaClient.from_env()
+
+
+def identity_client(client: OllamaClient) -> OllamaClient:
+    """``client`` with at most :data:`IDENTITY_TIMEOUT_SECONDS` per request, for the model check on a render."""
+    config = getattr(client, "config", None)
+    if not isinstance(client, OllamaClient) or config is None or config.timeout_seconds <= IDENTITY_TIMEOUT_SECONDS:
+        return client
+    try:
+        return OllamaClient(replace(config, timeout_seconds=IDENTITY_TIMEOUT_SECONDS))
+    except LocalLLMConfigError:
+        return client
 
 
 def model_identity(client: Any) -> tuple[str | None, GenerationFailure | None]:
@@ -225,7 +251,7 @@ def lookup(store: InsightStore, record: gc.ContextRecord, final: gc.ContextRecor
     """A cached insight for this evidence: the identified model's answer first, then a cached fallback."""
     catalog = insights.build_catalog(record, final)
     if identity:
-        hit = store.get(_key(catalog, identity), catalog)
+        hit = store.get(_key(catalog, identity), catalog, identity=identity)
         if hit is not None and hit.source == "llm":
             return hit
     hit = store.get(_key(catalog, insights.DETERMINISTIC_MODEL), catalog)
@@ -262,7 +288,27 @@ class Outcome:
     final_reason: str | None = None
 
 
-def _started(record: gc.ContextRecord, now: datetime, game: Game | None) -> bool:
+Identity = str | None | Callable[[], str | None]  # a model identity, or a lazy check for one
+NO_STATUS = "The NBA game status could not be rechecked, so nothing was saved or generated."
+
+
+def _resolve(identity) -> str | None:
+    return identity() if callable(identity) else identity
+
+
+def _current(game: Game, status: Callable[[], Game | None] | None) -> Game | None:
+    """The game as NBA reports it now (``status``), or ``game`` when no recheck is configured."""
+    if status is None:
+        return game
+    try:
+        current = status()
+    except Exception:  # noqa: BLE001 - any read failure closes the gate
+        return None
+    return current if isinstance(current, Game) and current.game_id == game.game_id else None
+
+
+def is_historical(record: gc.ContextRecord, now: datetime, game: Game | None) -> bool:
+    """True when ``record`` is a live pregame snapshot whose game has started (by clock or NBA status)."""
     if record.mode != "live":
         return False
     try:
@@ -274,15 +320,21 @@ def _started(record: gc.ContextRecord, now: datetime, game: Game | None) -> bool
 
 def generate_pregame(matchup: Matchup, *, mode: str, pilot: tuple, frozen, decision: tuple = (None, None),
                      context_root: Path, store: InsightStore, client: Any,
-                     now: Callable[[], datetime]) -> Outcome:
+                     now: Callable[[], datetime], status: Callable[[], Game | None] | None = None) -> Outcome:
     """Explicit Generate: save the pregame evidence, then at most one request.
 
     Live: a new snapshot is built and saved at ``now()``; the save rechecks
     tipoff and status, so nothing is saved or generated once the game has
-    started. Replay: the already saved replay snapshot is reused (its evidence
-    is fixed), otherwise one is saved.
+    started. ``status`` rereads the game from NBA first (an early start closes
+    the gate even before the scheduled tipoff); if it cannot be read, nothing
+    is saved. Replay: the already saved replay snapshot is reused (its
+    evidence is fixed), otherwise one is saved.
     """
     game = matchup.game
+    if mode == "live":
+        game = _current(game, status)
+        if game is None:
+            return Outcome(None, None, NO_STATUS)
     result, issue = pilot
     decision_time, decision_issue = decision
     record = None
@@ -299,28 +351,37 @@ def generate_pregame(matchup: Matchup, *, mode: str, pilot: tuple, frozen, decis
         except gc.ContextError as exc:
             return Outcome(None, None, f"No pregame evidence was saved, so nothing was generated: {exc}.")
     insight = _generate(store, record, None, client)
-    return Outcome(record, insight, historical=_started(record, now(), game))
+    return Outcome(record, insight, historical=is_historical(record, now(), game))
 
 
 def retry(record: gc.ContextRecord, *, final: gc.ContextRecord | None = None, store: InsightStore, client: Any,
-          now: Callable[[], datetime], game: Game | None = None) -> Outcome:
+          now: Callable[[], datetime], game: Game | None = None,
+          status: Callable[[], Game | None] | None = None) -> Outcome:
     """Explicit Retry for an already saved snapshot (and final). A live pregame retry needs the gate open."""
-    if final is None and _started(record, now(), game):
+    if final is None and record.mode == "live" and game is not None:
+        game = _current(game, status)
+        if game is None:
+            return Outcome(record, None, NO_STATUS.replace("saved or generated", "regenerated"), historical=False)
+    if final is None and is_historical(record, now(), game):
         return Outcome(record, None, "The game has started, so the pregame insight is not regenerated.",
                        historical=True)
     insight = _generate(store, record, final, client)
-    return Outcome(record, insight, historical=final is None and _started(record, now(), game), final=final)
+    return Outcome(record, insight, historical=final is None and is_historical(record, now(), game), final=final)
 
 
-def pregame_display(*, context_root: Path, store: InsightStore, game: Game, mode: str, identity: str | None,
-                    now: datetime, preferred: str | None = None) -> Outcome:
-    """The saved snapshot to show for this game (``preferred`` hash if still valid) and its cached insight."""
+def pregame_display(*, context_root: Path, store: InsightStore, game: Game, mode: str, identity: Identity,
+                    now: datetime) -> Outcome:
+    """MM-AI-002's selected snapshot for this game and its cached insight.
+
+    ``identity`` may be a callable: it is called (one ``/api/tags`` check) only
+    when there is saved evidence to look up.
+    """
     records, _ = gc.saved_snapshots(context_root, game.game_id, mode)
-    record = next((r for r in records if r.sha256 == preferred), None) or gc.select_snapshot(
-        records, game_id=game.game_id, mode=mode)
+    record = gc.select_snapshot(records, game_id=game.game_id, mode=mode)
     if record is None:
         return Outcome(None, None)
-    return Outcome(record, lookup(store, record, None, identity), historical=_started(record, now, game))
+    return Outcome(record, lookup(store, record, None, _resolve(identity)),
+                   historical=is_historical(record, now, game))
 
 
 def saved_games(context_root: Path, mode: str) -> list[tuple[str, str]]:
@@ -346,31 +407,46 @@ def saved_games(context_root: Path, mode: str) -> list[tuple[str, str]]:
     return [(game_id, label) for _, game_id, label in found]
 
 
+def _same_result(a: gc.ContextRecord, b: gc.ContextRecord) -> bool:
+    keys = ("home_score", "away_score", "winner")
+    return all(a.envelope["final"][k] == b.envelope["final"][k] for k in keys)
+
+
 def recap_display(*, context_root: Path, store: InsightStore, game_id: str, mode: str, games: Iterable[Game],
-                  identity: str | None, now: datetime | None = None) -> Outcome:
-    """The selected snapshot, its verified final (saved beside it once resolved) and any cached recap. No inference."""
+                  identity: Identity, now: datetime | None = None) -> Outcome:
+    """The selected snapshot, its verified final and any cached recap. No inference.
+
+    The NBA results in ``games`` are always reconciled with a saved final: the
+    same result keeps the saved final (and its cached recap); a different
+    verified result replaces it; conflicting or invalid evidence withholds the
+    recap. Only when the results hold no final for the game (for example, a
+    feed outage) is the saved final used alone.
+    """
     records, _ = gc.saved_snapshots(context_root, game_id, mode)
     record = gc.select_snapshot(records, game_id=game_id, mode=mode)
     if record is None:
         return Outcome(None, None, "No valid saved pregame evidence for this game.")
     final_path = Path(context_root) / game_id / mode / f"{record.sha256}.final.json"
-    final, reason = None, None
+    saved = None
     if final_path.is_file():
         try:
-            final = gc.load_final(final_path)
+            saved = gc.load_final(final_path)
         except gc.ContextError:
-            final = None
-    if final is None:
-        final, reason = gc.resolve_final(record, games, now=now)
-        if final is not None:
-            try:
-                gc.save_final(context_root, final)
-            except (gc.ContextError, OSError):
-                pass  # the verified final is still used for this render
+            saved = None
+    final, reason = gc.resolve_final(record, games, now=now)
+    if final is None and reason == "final_not_available" and saved is not None:
+        final, reason = saved, None
+    elif final is not None and saved is not None and _same_result(final, saved):
+        final = saved
+    elif final is not None:
+        try:
+            gc.save_final(context_root, final)
+        except (gc.ContextError, OSError):
+            pass  # the verified final is still used for this render
     if final is None:
         return Outcome(record, None, insights.FINAL_REASONS.get(reason, "The NBA final could not be verified."),
                        final_reason=reason)
-    return Outcome(record, lookup(store, record, final, identity), final=final)
+    return Outcome(record, lookup(store, record, final, _resolve(identity)), final=final)
 
 
 def generate_recap(outcome: Outcome, *, store: InsightStore, client: Any) -> Outcome:

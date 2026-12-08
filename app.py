@@ -1,5 +1,6 @@
 """Run with `python -m streamlit run app.py` from the repository root."""
 
+from dataclasses import replace
 from datetime import datetime
 from decimal import Decimal
 from typing import Mapping
@@ -13,7 +14,7 @@ from marketmind_dashboard import (
 )
 from marketmind_dashboard.matching import current_quotes
 from marketmind_dashboard.models import DataError, Forecast, Game, MarketEvent, Matchup, MatchState, Quote
-from marketmind_dashboard.nba import Schedule, ScoreboardScore, fetch_schedule, load_saved_schedule
+from marketmind_dashboard.nba import Schedule, ScoreboardScore, fetch_schedule, fetch_scoreboard, load_saved_schedule
 
 
 EASTERN = ZoneInfo("America/New_York")
@@ -460,7 +461,7 @@ def plain_markdown(text: str) -> str:
 
 @st.cache_data(ttl=60, show_spinner=False)
 def _identity_for(settings: tuple) -> str | None:
-    identity, _ = di.model_identity(di.client_from_env())
+    identity, _ = di.model_identity(di.identity_client(di.client_from_env()))
     return identity
 
 
@@ -496,7 +497,7 @@ def render_insight_outcome(outcome: di.Outcome, *, empty: str) -> None:
     # One line of inline badges, so a long model name wraps instead of being cut off in a narrow column.
     st.markdown(" ".join(f":{color}-badge[{plain_markdown(label)}]" for label, color in badges))
     if insight.source == "fallback" and insight.reason_text:
-        st.caption(insight.reason_text)
+        st.caption(f"{insight.reason_text} Showing every available fact.")
     st.markdown("\n".join(f"{number}. {plain_markdown(s.text)}"
                           for number, s in enumerate(insight.statements, 1)))
     for notice in insight.notices:
@@ -509,20 +510,25 @@ def _store() -> di.InsightStore:
     return di.InsightStore(INSIGHT_DIR)
 
 
+def nba_status(game_id: str):
+    """A fresh read of this game from today's NBA scoreboard, for the gate in Generate and Retry."""
+    def read() -> Game | None:
+        return next((g for g in fetch_scoreboard().games if g.game_id == game_id), None)
+    return read
+
+
 def _on_generate(state_key: str, matchup: Matchup, mode: str, pilot, decision) -> None:
     """Button callback: runs before the page redraws, so the result and its controls show at once."""
     frozen, _ = experimental_model()
     outcome = di.generate_pregame(matchup, mode=mode, pilot=pilot, frozen=frozen, decision=decision,
                                   context_root=CONTEXT_DIR, store=_store(), client=di.client_from_env(),
-                                  now=live.utc_now)
-    st.session_state[f"{state_key}-outcome"] = outcome
-    if outcome.record is not None:
-        st.session_state[state_key] = outcome.record.sha256
+                                  now=live.utc_now, status=nba_status(matchup.game.game_id))
+    st.session_state[state_key] = outcome  # shown once, on the redraw this click causes
 
 
 def _on_retry(state_key: str, record: gc.ContextRecord, game: Game) -> None:
-    st.session_state[f"{state_key}-outcome"] = di.retry(record, store=_store(), client=di.client_from_env(),
-                                                        now=live.utc_now, game=game)
+    st.session_state[state_key] = di.retry(record, store=_store(), client=di.client_from_env(),
+                                           now=live.utc_now, game=game, status=nba_status(game.game_id))
 
 
 def render_insight(
@@ -537,21 +543,25 @@ def render_insight(
     """Pregame insight: shown from the cache on every render; the model runs only on Generate or Retry."""
     game = matchup.game
     mode = "replay" if is_replay else "live"
-    state_key = f"mm-insight-{mode}-{game.game_id}"
+    state_key = f"mm-insight-{mode}-{game.game_id}-outcome"
     with st.container(border=True, key="mm-insight"):
         st.header("Game insight")
         st.caption("Every fact and number comes from the saved pregame evidence. The local model only chooses "
                    "which further facts to show; without it you get the same facts as a plain summary.")
         # The outcome of a click made just now (shown once), else whatever the cache holds.
-        shown = st.session_state.pop(f"{state_key}-outcome", None)
+        shown = st.session_state.pop(state_key, None)
         if shown is None or shown.insight is None and shown.message is None:
             try:
                 shown = di.pregame_display(context_root=CONTEXT_DIR, store=_store(), game=game, mode=mode,
-                                           identity=model_identity(), now=now,
-                                           preferred=st.session_state.get(state_key))
+                                           identity=model_identity, now=now)
             except (gc.ContextError, OSError) as error:
                 st.warning(f"Saved insights could not be read: {error}")
                 return
+        # Recheck the gate now: the lookup or a click may have taken a while, and tipoff may have passed.
+        now = live.utc_now()
+        started = started or (not is_replay and (not game.is_scheduled or now >= game.tipoff))
+        if shown.record is not None and not shown.historical and di.is_historical(shown.record, now, game):
+            shown = replace(shown, historical=True)
         can_generate = (matchup.forecast is not None or pilot[0] is not None) and not started
         generate_column, retry_column = st.columns(2)
         generate_column.button("Generate insight", key=f"mm-generate-{mode}-{game.game_id}",
@@ -595,7 +605,7 @@ def render_recaps(mode: str, games_loader) -> None:
                 st.caption(f"NBA results are unavailable right now ({error}); showing any saved final.")
                 games = []
             shown = di.recap_display(context_root=CONTEXT_DIR, store=_store(), game_id=game_id, mode=mode,
-                                     games=games, identity=model_identity())
+                                     games=games, identity=model_identity)
         if shown.final is not None:
             label = ("Retry with local model" if shown.insight is not None and shown.insight.source == "fallback"
                      else None if shown.insight is not None else "Generate recap")
