@@ -302,7 +302,8 @@ class DashboardComparisonTest(unittest.TestCase):
         app = AppTest.from_file(str(APP), default_timeout=20).run()
         self.assertFalse(app.exception)
         headers = [h.value for h in app.header]
-        self.assertEqual(headers[-1], "Compare forecasts with Kalshi")
+        # MM-AI-004 adds the insight and recap sections after the comparison.
+        self.assertEqual(headers[-3:], ["Compare forecasts with Kalshi", "Game insight", "Final recap"])
         table = self.comparison(app)
         self.assertEqual(list(table["Team"]), ["IND", "CLE"])
         self.assertEqual(list(table["YES ask"]), ["47¢", "55¢"])

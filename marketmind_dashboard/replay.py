@@ -18,6 +18,8 @@ DEFAULT_SNAPSHOT = (
 )
 
 DEFAULT_HISTORY = DEFAULT_SNAPSHOT.with_name("nba-elo-backtest-2026-12-01.json")
+# Post-tipoff NBA results for the replay game (verified finals for its recap).
+DEFAULT_RESULTS = DEFAULT_SNAPSHOT.with_name("nba-results-2026-12-01.json")
 
 
 DECISION_TIME_KEY = "pregame_decision_time"

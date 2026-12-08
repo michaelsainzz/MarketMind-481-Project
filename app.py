@@ -1,5 +1,6 @@
 """Run with `python -m streamlit run app.py` from the repository root."""
 
+from dataclasses import replace
 from datetime import datetime
 from decimal import Decimal
 from typing import Mapping
@@ -8,11 +9,12 @@ from zoneinfo import ZoneInfo
 import streamlit as st
 
 from marketmind_dashboard import (
-    experimental, kalshi, live, market_comparison as mc, paper_preview as pp, presentation, replay,
+    dashboard_insights as di, experimental, game_context as gc, kalshi, live, market_comparison as mc,
+    paper_preview as pp, presentation, replay,
 )
 from marketmind_dashboard.matching import current_quotes
 from marketmind_dashboard.models import DataError, Forecast, Game, MarketEvent, Matchup, MatchState, Quote
-from marketmind_dashboard.nba import Schedule, ScoreboardScore, fetch_schedule
+from marketmind_dashboard.nba import Schedule, ScoreboardScore, fetch_schedule, fetch_scoreboard, load_saved_schedule
 
 
 EASTERN = ZoneInfo("America/New_York")
@@ -212,6 +214,7 @@ def render_matchup(
         matchup, pilot, is_replay=is_replay, now=now, decision=decision)
     render_paper_preview(game, comparison, started=started)
     render_comparison(comparison, decision_issue, is_replay=is_replay, started=started)
+    render_insight(matchup, is_replay=is_replay, started=started, now=now, pilot=pilot, decision=decision)
 
     with st.expander("Sources"):
         if game.source:
@@ -444,6 +447,205 @@ def render_comparison(
                 st.caption(f"{row.team.code} · " + " · ".join(reasons))
 
 
+# --- MM-AI-004 game insights -----------------------------------------------------
+
+CONTEXT_DIR = gc.DEFAULT_CONTEXT_DIR
+INSIGHT_DIR = di.DEFAULT_INSIGHT_DIR
+_MARKDOWN_SPECIAL = set("\\`*_{}[]()#+-.!|<>~$")
+
+
+def plain_markdown(text: str) -> str:
+    """Escape Markdown so evidence text is shown as written."""
+    return "".join(f"\\{ch}" if ch in _MARKDOWN_SPECIAL else ch for ch in text)
+
+
+@st.cache_data(ttl=60, show_spinner=False)
+def _identity_for(settings: tuple) -> str | None:
+    identity, _ = di.model_identity(di.identity_client(di.client_from_env()))
+    return identity
+
+
+def model_identity() -> str | None:
+    """The installed configured model (tag@digest), rechecked at most once a minute; None when off."""
+    config = di.client_from_env().config
+    if config is None or not config.enabled:
+        return None
+    return _identity_for((config.endpoint, config.model))
+
+
+def render_insight_outcome(outcome: di.Outcome, *, empty: str) -> None:
+    """Labels, statements and notices for one insight, or why there is none. Text is escaped, never HTML."""
+    if outcome.message:
+        st.info(outcome.message)
+    insight, record = outcome.insight, outcome.record
+    if insight is None:
+        if outcome.message is None:
+            st.caption(empty)
+        return
+    envelope = record.envelope
+    badges = []
+    if envelope["mode"] == "replay":
+        badges.append(("Replay · historical backtest", "blue"))
+    if outcome.historical:
+        badges.append(("Saved before tipoff · historical, not current", "orange"))
+    if insight.source == "llm":
+        badges.append((f"Facts chosen by local model · {insight.model}", "green"))
+    else:
+        badges.append(("Plain summary · local model not used", "gray"))
+    if any(n.code == "experimental_model" for n in insight.notices):
+        badges.append(("Includes experimental model", "violet"))
+    # One line of inline badges, so a long model name wraps instead of being cut off in a narrow column.
+    st.markdown(" ".join(f":{color}-badge[{plain_markdown(label)}]" for label, color in badges))
+    if insight.source == "fallback" and insight.reason_text:
+        st.caption(f"{insight.reason_text} Showing every available fact.")
+    st.markdown("\n".join(f"{number}. {plain_markdown(s.text)}"
+                          for number, s in enumerate(insight.statements, 1)))
+    for notice in insight.notices:
+        st.caption(plain_markdown(notice.text))
+    st.caption(f"Evidence saved {eastern_time(datetime.fromisoformat(envelope['recorded_at']))} · "
+               f"snapshot {record.sha256[:12]}")
+
+
+def _store() -> di.InsightStore:
+    return di.InsightStore(INSIGHT_DIR)
+
+
+def nba_status(game_id: str):
+    """A fresh read of this game from today's NBA scoreboard, for the gate in Generate and Retry."""
+    def read() -> Game | None:
+        return next((g for g in fetch_scoreboard().games if g.game_id == game_id), None)
+    return read
+
+
+def _on_generate(state_key: str, matchup: Matchup, mode: str, pilot, decision) -> None:
+    """Button callback: runs before the page redraws, so the result and its controls show at once."""
+    frozen, _ = experimental_model()
+    outcome = di.generate_pregame(matchup, mode=mode, pilot=pilot, frozen=frozen, decision=decision,
+                                  context_root=CONTEXT_DIR, store=_store(), client=di.client_from_env(),
+                                  now=live.utc_now, status=nba_status(matchup.game.game_id))
+    st.session_state[state_key] = outcome  # shown once, on the redraw this click causes
+
+
+def _on_retry(state_key: str, record: gc.ContextRecord, game: Game) -> None:
+    st.session_state[state_key] = di.retry(record, store=_store(), client=di.client_from_env(),
+                                           now=live.utc_now, game=game, status=nba_status(game.game_id))
+
+
+def render_insight(
+    matchup: Matchup,
+    *,
+    is_replay: bool,
+    started: bool,
+    now: datetime,
+    pilot: tuple[experimental.ExperimentalForecast | None, str | None],
+    decision: tuple[datetime | None, str | None],
+) -> None:
+    """Pregame insight: shown from the cache on every render; the model runs only on Generate or Retry."""
+    game = matchup.game
+    mode = "replay" if is_replay else "live"
+    state_key = f"mm-insight-{mode}-{game.game_id}-outcome"
+    with st.container(border=True, key="mm-insight"):
+        st.header("Game insight")
+        st.caption("Every fact and number comes from the saved pregame evidence. The local model only chooses "
+                   "which further facts to show; without it you get the same facts as a plain summary.")
+        # The outcome of a click made just now (shown once), else whatever the cache holds.
+        shown = st.session_state.pop(state_key, None)
+        if shown is None or shown.insight is None and shown.message is None:
+            try:
+                shown = di.pregame_display(context_root=CONTEXT_DIR, store=_store(), game=game, mode=mode,
+                                           identity=model_identity, now=now)
+            except (gc.ContextError, OSError) as error:
+                st.warning(f"Saved insights could not be read: {error}")
+                return
+        # Recheck the gate now: the lookup or a click may have taken a while, and tipoff may have passed.
+        now = live.utc_now()
+        started = started or (not is_replay and (not game.is_scheduled or now >= game.tipoff))
+        if shown.record is not None and not shown.historical and di.is_historical(shown.record, now, game):
+            shown = replace(shown, historical=True)
+        can_generate = (matchup.forecast is not None or pilot[0] is not None) and not started
+        generate_column, retry_column = st.columns(2)
+        generate_column.button("Generate insight", key=f"mm-generate-{mode}-{game.game_id}",
+                               disabled=not can_generate, on_click=_on_generate,
+                               args=(state_key, matchup, mode, pilot, decision),
+                               help="Saves this matchup's pregame evidence, then asks the local model once.")
+        if shown.insight is not None and shown.insight.source == "fallback" and not shown.historical:
+            retry_column.button("Retry with local model", key=f"mm-retry-{mode}-{game.game_id}",
+                                on_click=_on_retry, args=(state_key, shown.record, game))
+        empty = ("Not generated yet." if can_generate else
+                 "No saved pregame insight for this game." if started else
+                 "No forecast is available to explain.")
+        render_insight_outcome(shown, empty=empty)
+
+
+def _load_results(games_loader) -> list[Game]:
+    try:
+        return games_loader()
+    except DataError:
+        return []  # a saved final is still used when the results hold none
+
+
+def _on_recap(state_key: str, mode: str, game_id: str, games_loader) -> None:
+    """Reconcile the snapshot with a fresh read of the NBA results at the click.
+
+    A verified correction is used, conflicting results withhold the recap, and a
+    saved final is used alone only when the results hold no final for the game.
+    """
+    st.session_state[state_key] = di.generate_recap_now(
+        context_root=CONTEXT_DIR, store=_store(), game_id=game_id, mode=mode,
+        games=_load_results(games_loader), client=di.client_from_env())
+
+
+def render_recaps(mode: str, games_loader, fresh_loader=None) -> None:
+    """Final recaps for previously saved games; generated only on an explicit click.
+
+    ``games_loader`` may be cached for display; ``fresh_loader`` (default: the same)
+    is read again when a recap is generated.
+    """
+    with st.container(border=True, key="mm-recap"):
+        st.header("Final recap")
+        try:
+            saved = di.saved_games(CONTEXT_DIR, mode)
+        except OSError as error:
+            st.warning(f"Saved games could not be read: {error}")
+            return
+        if not saved:
+            st.caption("Generate a pregame insight to save a game. Its recap becomes available after a verified "
+                       "NBA final.")
+            return
+        labels = {label: game_id for game_id, label in saved}
+        game_id = labels[st.selectbox("Saved game", list(labels), key=f"mm-recap-game-{mode}")]
+        state_key = f"mm-recap-{mode}-{game_id}-outcome"
+        shown = st.session_state.pop(state_key, None)
+        if shown is None:
+            try:
+                games = games_loader()
+            except DataError as error:
+                st.caption(f"NBA results are unavailable right now ({error}); showing any saved final.")
+                games = []
+            shown = di.recap_display(context_root=CONTEXT_DIR, store=_store(), game_id=game_id, mode=mode,
+                                     games=games, identity=model_identity)
+        if shown.final is not None:
+            label = ("Retry with local model" if shown.insight is not None and shown.insight.source == "fallback"
+                     else None if shown.insight is not None else "Generate recap")
+            if label:
+                st.button(label, key=f"mm-recap-generate-{mode}-{game_id}", on_click=_on_recap,
+                          args=(state_key, mode, game_id, fresh_loader or games_loader))
+        render_insight_outcome(shown, empty="Not generated yet.")
+
+
+def replay_results() -> list[Game]:
+    return list(load_saved_schedule(replay.DEFAULT_RESULTS).games)
+
+
+def live_results() -> list[Game]:
+    return list(elo_history().games)
+
+
+def live_results_now() -> list[Game]:
+    """An uncached read of the NBA season results, for a recap click."""
+    return list(fetch_schedule().games)
+
+
 def show_replay() -> None:
     try:
         matchup, schedule, decision = replay.load_replay_bundle(
@@ -454,6 +656,7 @@ def show_replay() -> None:
     st.badge(f"Replay · {matchup.game.schedule_date:%b %d, %Y}", color="blue")
     st.selectbox("Matchup", [matchup.game.label])
     render_matchup(matchup, is_replay=True, pilot=replay_experimental(matchup, schedule), decision=decision)
+    render_recaps("replay", replay_results)
 
 
 def replay_experimental(
@@ -467,6 +670,11 @@ def replay_experimental(
 
 @st.fragment(run_every=LIVE_REFRESH_SECONDS)
 def show_live() -> None:
+    show_live_slate()
+    render_recaps("live", live_results, live_results_now)  # reachable without today's slate
+
+
+def show_live_slate() -> None:
     try:
         slate = live_slate()
     except DataError as error:
