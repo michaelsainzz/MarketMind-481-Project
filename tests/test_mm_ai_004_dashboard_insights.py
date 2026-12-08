@@ -466,6 +466,23 @@ class RecapTest(Fixture):
         self.assertEqual((conflict.final, conflict.final_reason), (None, "final_ambiguous"))
         self.assertEqual(client.generate_calls, 1)
 
+    def test_failed_marker_write_leaves_no_temporary_file(self):
+        self.replay(FakeClient())
+        real_replace = os.replace
+
+        def replace_file(source, target):  # only the marker's write fails
+            if str(target).endswith(".final-seen.json"):
+                raise OSError("disk full")
+            return real_replace(source, target)
+
+        with patch.object(di.os, "replace", replace_file):
+            di.recap_display(context_root=self.ctx, store=self.store, game_id=GAME.game_id, mode="replay",
+                             games=[synthetic_final(99, 101)], identity=None)
+        directory = self.ctx / GAME.game_id / "replay"
+        self.assertEqual(len(list(directory.glob("*.final.json"))), 1)  # the final itself was saved
+        self.assertEqual(list(directory.glob(".tmp-*")), [])
+        self.assertEqual(list(directory.glob("*.final-seen.json")), [])
+
     def test_overlapping_renders_keep_the_newest_final(self):
         self.replay(FakeClient())
         show = lambda games: di.recap_display(context_root=self.ctx, store=self.store,  # noqa: E731

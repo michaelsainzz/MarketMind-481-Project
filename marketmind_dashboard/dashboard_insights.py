@@ -438,6 +438,7 @@ def _read_seen(path: Path) -> datetime | None:
 
 def _write_seen(path: Path, stamp: datetime) -> None:
     """Record ``stamp`` as the latest verified observation (atomic; best effort)."""
+    temporary = None
     try:
         if path.is_symlink():
             return
@@ -446,7 +447,8 @@ def _write_seen(path: Path, stamp: datetime) -> None:
             json.dump({"observed_at": stamp.isoformat()}, handle)
         os.replace(temporary, path)
     except OSError:
-        pass
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
 
 
 def _save_final(context_root: Path, final: gc.ContextRecord, seen_path: Path) -> gc.ContextRecord:
