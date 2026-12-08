@@ -35,6 +35,12 @@ def installed(name="qwen3.5:9b", digest=DIGEST):
                           format="safetensors", family="qwen", modified_at=None)
 
 
+def corrected_final(home_score, away_score, hours=7):
+    """A final observed later than ``synthetic_final``'s default (tipoff + 4 h), as a correction would be."""
+    final = synthetic_final(home_score, away_score)
+    return replace(final, source=replace(final.source, observed_at=GAME.tipoff + timedelta(hours=hours)))
+
+
 class FakeClient:
     """A local model that picks the first optional claim offered in the prompt."""
 
@@ -432,17 +438,19 @@ class RecapTest(Fixture):
         first = show([synthetic_final(99, 101)])
         made = di.generate_recap(first, store=self.store, client=client)
         # the same result observed again keeps the saved final and its cached recap
-        later = synthetic_final(99, 101, source=replace(synthetic_final().source,
-                                                        observed_at=GAME.tipoff + timedelta(hours=6)))
-        same = show([later])
+        same = show([corrected_final(99, 101, hours=6)])
         self.assertEqual((same.final.sha256, same.insight), (first.final.sha256, made.insight))
         # a corrected score is a new final and a new recap (same snapshot, different final hash)
-        corrected = show([synthetic_final(99, 104)])
+        corrected = show([corrected_final(99, 104)])
         self.assertNotEqual(corrected.final.sha256, first.final.sha256)
         self.assertIsNone(corrected.insight)
         self.assertEqual(show([]).final.sha256, corrected.final.sha256)  # feed outage: saved final
+        # an older read of the superseded score (a stale cache) never undoes the correction
+        self.assertEqual(show([synthetic_final(99, 101)]).final.sha256, corrected.final.sha256)
+        final_file = next((self.ctx / GAME.game_id / "replay").glob("*.final.json"))
+        self.assertEqual(gc.load_final(final_file).sha256, corrected.final.sha256)
         # conflicting finals withhold the recap even though one is saved
-        conflict = show([synthetic_final(99, 104), synthetic_final(120, 101)])
+        conflict = show([corrected_final(99, 104), corrected_final(120, 101)])
         self.assertEqual((conflict.final, conflict.final_reason), (None, "final_ambiguous"))
         self.assertEqual(client.generate_calls, 1)
 
@@ -457,11 +465,11 @@ class RecapTest(Fixture):
                                          mode="replay", games=games, client=client)
 
         # results contradicted after the button was drawn: nothing is sent
-        conflicted = click([synthetic_final(99, 104), synthetic_final(120, 101)])
+        conflicted = click([corrected_final(99, 104), corrected_final(120, 101)])
         self.assertEqual((conflicted.insight, conflicted.final_reason), (None, "final_ambiguous"))
         self.assertEqual(client.generate_calls, 0)
         # results corrected after the button was drawn: the recap uses the corrected final
-        corrected = click([synthetic_final(99, 104)])
+        corrected = click([corrected_final(99, 104)])
         self.assertNotEqual(corrected.final.sha256, shown.final.sha256)
         self.assertEqual(corrected.insight.final_sha256, corrected.final.sha256)
         self.assertIn("104", corrected.insight.statements[0].text)
@@ -704,9 +712,13 @@ class DashboardTest(Fixture):
             app = AppTest.from_file(str(APP), default_timeout=20).run()
             app.sidebar.radio[0].set_value("Live today").run()
             self.assertIn("Generate recap", [b.label for b in app.button])  # verified 99-101 (cached display)
-            upstream["game"] = synthetic_final(99, 104)  # NBA corrects the score; display cache still warm
+            upstream["game"] = corrected_final(99, 104)  # NBA corrects the score; display cache still warm
             next(b for b in app.button if b.label == "Generate recap").click().run()
             self.assertFalse(app.exception)
-            text = self.markdown(app)
-        self.assertIn("\\(IND\\) 104, Cleveland Cavaliers \\(CLE\\) 99", text)  # the corrected final
+            corrected = "\\(IND\\) 104, Cleveland Cavaliers \\(CLE\\) 99"
+            self.assertIn(corrected, self.markdown(app))
+            app.run()  # automatic refresh: the display cache still holds the older 99-101 read
+            self.assertIn(corrected, self.markdown(app))
+        final_file = next((self.ctx / GAME.game_id / "live").glob("*.final.json"))
+        self.assertEqual(gc.load_final(final_file).envelope["final"]["away_score"], 104)
         self.assertEqual(client.generate_calls, 1)

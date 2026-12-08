@@ -415,6 +415,10 @@ def _same_result(a: gc.ContextRecord, b: gc.ContextRecord) -> bool:
     return all(a.envelope["final"][k] == b.envelope["final"][k] for k in keys)
 
 
+def _observed(final: gc.ContextRecord) -> datetime:
+    return datetime.fromisoformat(final.envelope["final"]["observed_at"].replace("Z", "+00:00"))
+
+
 def recap_display(*, context_root: Path, store: InsightStore, game_id: str, mode: str, games: Iterable[Game],
                   identity: Identity, now: datetime | None = None) -> Outcome:
     """The selected snapshot, its verified final and any cached recap. No inference.
@@ -422,8 +426,10 @@ def recap_display(*, context_root: Path, store: InsightStore, game_id: str, mode
     The NBA results in ``games`` are always reconciled with a saved final: the
     same result keeps the saved final (and its cached recap); a different
     verified result replaces it; conflicting or invalid evidence withholds the
-    recap. Only when the results hold no final for the game (for example, a
-    feed outage) is the saved final used alone.
+    recap. A different result replaces the saved final only if it was
+    observed later, so an older cached read never undoes a correction. Only
+    when the results hold no final for the game (for example, a feed outage)
+    is the saved final used alone.
     """
     records, _ = gc.saved_snapshots(context_root, game_id, mode)
     record = gc.select_snapshot(records, game_id=game_id, mode=mode)
@@ -439,8 +445,9 @@ def recap_display(*, context_root: Path, store: InsightStore, game_id: str, mode
     final, reason = gc.resolve_final(record, games, now=now)
     if final is None and reason == "final_not_available" and saved is not None:
         final, reason = saved, None
-    elif final is not None and saved is not None and _same_result(final, saved):
-        final = saved
+    elif final is not None and saved is not None and (
+            _same_result(final, saved) or _observed(final) <= _observed(saved)):
+        final = saved  # the same result, or an older observation than the saved final
     elif final is not None:
         try:
             gc.save_final(context_root, final)
