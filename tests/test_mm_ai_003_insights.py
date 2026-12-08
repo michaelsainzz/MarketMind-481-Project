@@ -4,8 +4,8 @@ Fixtures reuse MM-AI-002's: the saved Dec 1 IND at CLE replay, the bundled
 reviewed MM-902 freeze and the saved NBA results (IND 124 - CLE 107). The
 language model is always a fake here; ``FakeClient`` stands in for
 ``OllamaClient.generate`` and ``transport_client`` drives the real client over
-a fake transport. Probabilities changed for the disagreement and tie cases are
-SYNTHETIC.
+a fake transport. Probabilities changed for the disagreement, tie and
+small-gap cases are SYNTHETIC.
 """
 
 from __future__ import annotations
@@ -14,16 +14,19 @@ from dataclasses import replace
 from datetime import timedelta
 from decimal import Decimal
 import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
 from marketmind_dashboard import game_context as gc, insights, local_llm
 from marketmind_dashboard.local_llm import FailureKind, GenerationFailure, GenerationResult, HttpResponse
-from tests.test_mm_ai_001_local_llm import FakeTransport, chat_body
+from tests.test_mm_ai_001_local_llm import FakeTransport, chat_body, missing_model_body
 from tests.test_mm_ai_002_game_context import (
-    FROZEN, GAME, MATCHUP, PILOT, experimental, final_games, live_record, replay_record, synthetic_final,
+    FROZEN, GAME, MATCHUP, PILOT, RESULTS, LegacyObservationTest, experimental, final_games, live_record,
+    replay_record, synthetic_final,
 )
-from tests.test_mm_ai_002_game_context import LegacyObservationTest
+from tests.test_nba_003_cli import run
 
 
 def resolved(record):
@@ -50,10 +53,6 @@ def response(*claims, **overrides):
     return payload
 
 
-def required(catalog):
-    return [c for c in catalog.claims if c in catalog.required]
-
-
 class FakeClient:
     """Records each generate call and returns a queued outcome."""
 
@@ -69,23 +68,20 @@ class FakeClient:
         return self.outcome
 
 
-def transport_client(content: str) -> tuple[local_llm.OllamaClient, FakeTransport]:
-    transport = FakeTransport(HttpResponse(200, chat_body(content)))
-    return local_llm.OllamaClient(local_llm.LocalLLMConfig(enabled=True), transport=transport), transport
+def transport_client(*replies, **config) -> tuple[local_llm.OllamaClient, FakeTransport]:
+    transport = FakeTransport(*replies)
+    return local_llm.OllamaClient(local_llm.LocalLLMConfig(enabled=True, **config), transport=transport), transport
 
 
-def disagreeing_record():
-    """Elo favors IND (SYNTHETIC 45% home) while the experimental model favors CLE."""
-    elo_forecast = replace(MATCHUP.forecast, home_win_probability=Decimal("0.45"),
-                           away_win_probability=Decimal("0.55"))
-    return replay_record(matchup=replace(MATCHUP, forecast=elo_forecast))
-
-
-def tied_record():
-    """Elo at exactly 50% (SYNTHETIC)."""
-    elo_forecast = replace(MATCHUP.forecast, home_win_probability=Decimal("0.5"),
-                           away_win_probability=Decimal("0.5"))
-    return replay_record(matchup=replace(MATCHUP, forecast=elo_forecast))
+def with_elo(home: str, *, pilot_home: str | None = None, **changes):
+    """The replay with a SYNTHETIC Elo (and optionally experimental) home probability."""
+    elo_forecast = replace(MATCHUP.forecast, home_win_probability=Decimal(home),
+                           away_win_probability=1 - Decimal(home))
+    pilot = PILOT
+    if pilot_home is not None:
+        pilot = replace(PILOT, forecast=replace(PILOT.forecast, home_win_probability=Decimal(pilot_home),
+                                                away_win_probability=1 - Decimal(pilot_home)))
+    return replay_record(matchup=replace(MATCHUP, forecast=elo_forecast), experimental=pilot, **changes)
 
 
 def imputed_record():
@@ -103,11 +99,9 @@ class PregameCatalogTest(unittest.TestCase):
         catalog = insights.build_catalog(record)
         self.assertEqual((catalog.recap_type, catalog.evidence_sha256, catalog.final_sha256),
                          ("pregame", record.sha256, None))
-        envelope_ids = set(catalog.evidence_ids)
         for claim in catalog.claims:
-            self.assertTrue(set(claim.evidence) <= envelope_ids, claim)
-        self.assertEqual({c.model for c in required(catalog)}, {"elo", "experimental"})
-        self.assertEqual({c.type for c in required(catalog)}, {"forecast"})
+            self.assertTrue(set(claim.evidence) <= catalog.evidence_ids, claim)
+        self.assertEqual(catalog.claims, catalog.core + catalog.optional)
 
         elo_claim = pick(catalog, "forecast", model="elo")
         self.assertEqual((elo_claim.team, elo_claim.value, elo_claim.unit), ("CLE", "64.4", "percent"))
@@ -126,8 +120,16 @@ class PregameCatalogTest(unittest.TestCase):
         self.assertEqual((largest.input, largest.team, largest.value), ("elo_home_log_odds", "CLE", "+0.243"))
         negative = pick(catalog, "contribution", input="win_rate_diff_10")
         self.assertEqual((negative.team, negative.value), ("IND", "-0.136"))
-        # Verified contributions replace raw feature claims.
-        self.assertFalse([c for c in catalog.claims if c.type == "feature"])
+        self.assertFalse([c for c in catalog.claims if c.type == "feature"])  # contributions replace raw inputs
+
+    def test_core_covers_forecasts_drivers_and_market(self):
+        catalog = insights.build_catalog(replay_record())
+        self.assertEqual(catalog.core, (
+            pick(catalog, "forecast", model="elo"), pick(catalog, "forecast", model="experimental"),
+            pick(catalog, "model_agreement"), pick(catalog, "contribution", input="elo_home_log_odds"),
+            pick(catalog, "market_comparison", model="elo", team="CLE"),
+            pick(catalog, "market_comparison", model="experimental", team="CLE")))
+        self.assertEqual(len(catalog.optional), 6)
 
     def test_previews_render_numbers_from_evidence(self):
         catalog = insights.build_catalog(replay_record())
@@ -144,6 +146,7 @@ class PregameCatalogTest(unittest.TestCase):
         contribution = text[pick(catalog, "contribution", input="point_diff_diff_10")]
         self.assertIn("+1.9 points per game", contribution)
         self.assertIn("toward CLE by 0.082 home log-odds", contribution)
+        self.assertIn("compared with the training average", contribution)
         for sentence in text.values():
             self.assertNotRegex(sentence, r"[<>]")
             for word in ("because", "caused", "bet ", "should", "won", "lost"):
@@ -152,14 +155,12 @@ class PregameCatalogTest(unittest.TestCase):
     def test_notices_label_provenance_market_and_contributions(self):
         catalog = insights.build_catalog(replay_record())
         codes = [n.code for n in catalog.notices]
-        self.assertIn("historical_backtest", codes)
-        self.assertIn("experimental_model", codes)
-        self.assertIn("market_not_advice", codes)
-        self.assertIn("contributions_not_causal", codes)
-        self.assertIn("missing.elo_ratings_not_captured", codes)
-        live = insights.build_catalog(live_record())
-        self.assertIn("saved_pregame", [n.code for n in live.notices])
-        self.assertNotIn("historical_backtest", [n.code for n in live.notices])
+        for code in ("historical_backtest", "experimental_model", "market_not_advice", "contributions_not_causal",
+                     "missing.elo_ratings_not_captured"):
+            self.assertIn(code, codes)
+        live = [n.code for n in insights.build_catalog(live_record()).notices]
+        self.assertIn("saved_pregame", live)
+        self.assertNotIn("historical_backtest", live)
 
     def test_pregame_refuses_a_final(self):
         record = replay_record()
@@ -183,7 +184,10 @@ class PromptTest(unittest.TestCase):
         self.assertIn(insights.RESPONSE_SCHEMA_VERSION, system)
         for leak in ("124", "107", "final", "http", "KXNBAGAME", "won", "winner"):
             self.assertNotIn(leak, user.lower() if leak.islower() else user)
-        for claim in catalog.claims:
+        for claim in catalog.core:
+            self.assertIn(f"- {catalog.text[claim]}", user)
+            self.assertNotIn(json.dumps(claim.as_response(), sort_keys=True), user)
+        for claim in catalog.optional:
             self.assertIn(json.dumps(claim.as_response(), sort_keys=True), user)
         self.assertLess(len(system) + len(user), local_llm.MAX_PROMPT_CHARS)
 
@@ -192,18 +196,21 @@ class PromptTest(unittest.TestCase):
         schema = insights.response_schema(catalog)
         self.assertEqual(schema["type"], "object")
         self.assertFalse(schema["additionalProperties"])
-        item = schema["properties"]["claims"]["items"]
+        claims = schema["properties"]["claims"]
+        self.assertEqual((claims["minItems"], claims["maxItems"]), (1, insights.MAX_EXTRA_CLAIMS))
+        item = claims["items"]
         self.assertFalse(item["additionalProperties"])
         self.assertEqual(set(item["required"]), set(insights.CLAIM_FIELDS))
         self.assertEqual(set(item["properties"]["evidence"]["items"]["enum"]), catalog.evidence_ids)
+        self.assertEqual(set(item["properties"]["type"]["enum"]), {c.type for c in catalog.optional})
         self.assertLessEqual(len(json.dumps(schema)), local_llm.MAX_SCHEMA_BYTES)
 
 
 class ValidationTest(unittest.TestCase):
     def setUp(self):
-        self.record = replay_record()
-        self.catalog = insights.build_catalog(self.record)
-        self.base = required(self.catalog)
+        self.catalog = insights.build_catalog(replay_record())
+        self.edge = pick(self.catalog, "market_comparison", model="elo", team="IND")      # optional
+        self.second = pick(self.catalog, "contribution", input="win_rate_diff_10")        # optional
 
     def rejects(self, payload, code):
         with self.assertRaises(insights.ResponseRejected) as caught:
@@ -211,102 +218,103 @@ class ValidationTest(unittest.TestCase):
         self.assertEqual(caught.exception.code, code)
 
     def edited(self, claim, **changes):
-        data = claim_dict(claim)
-        data.update(changes)
-        return data
+        return {**claim_dict(claim), **changes}
 
     def test_valid_selection_is_accepted_in_model_order(self):
-        edge = pick(self.catalog, "market_comparison", model="elo", team="CLE")
-        top = pick(self.catalog, "contribution", input="elo_home_log_odds")
-        shuffled = dict(claim_dict(edge), evidence=list(reversed(edge.evidence)))  # order of IDs is free
-        claims = insights.validate_response(self.catalog, response(top, *self.base, shuffled))
-        self.assertEqual(claims, (top, *self.base, edge))
+        shuffled = self.edited(self.edge, evidence=list(reversed(self.edge.evidence)))  # ID order is free
+        self.assertEqual(insights.validate_response(self.catalog, response(self.second, shuffled)),
+                         (self.second, self.edge))
 
     def test_unknown_and_out_of_scope_evidence_ids_are_rejected(self):
-        elo_claim = pick(self.catalog, "forecast", model="elo")
-        self.rejects(response(*self.base, self.edited(elo_claim, evidence=["forecast.elo", "quote.LAL"])),
+        self.rejects(response(self.edited(self.edge, evidence=["forecast.elo", "quote.LAL", "edge.elo.IND"])),
                      "unknown_evidence_id")
         # A pregame claim may not cite a final, even one that exists for this game.
-        self.rejects(response(*self.base, self.edited(elo_claim, evidence=["forecast.elo", "final"])),
+        self.rejects(response(self.edited(self.edge, evidence=["forecast.elo", "final", "edge.elo.IND"])),
                      "unknown_evidence_id")
-        edge = pick(self.catalog, "market_comparison", model="elo", team="CLE")
-        self.rejects(response(*self.base, self.edited(edge, evidence=["forecast.elo", "edge.elo.CLE"])),
-                     "evidence_mismatch")
+        self.rejects(response(self.edited(self.edge, evidence=["forecast.elo", "edge.elo.IND"])), "evidence_mismatch")
 
     def test_wrong_sign_unit_value_or_team_is_rejected(self):
-        edge = pick(self.catalog, "market_comparison", model="elo", team="CLE")
-        self.rejects(response(*self.base, self.edited(edge, value="-9.4")), "value_mismatch")
-        self.rejects(response(*self.base, self.edited(edge, unit="cents")), "unit_mismatch")
-        self.rejects(response(*self.base, self.edited(edge, team="IND", evidence=["forecast.elo", "quote.IND",
-                                                                                   "edge.elo.IND"])),
-                     "value_mismatch")
+        self.rejects(response(self.edited(self.edge, value="+11.4")), "value_mismatch")
+        self.rejects(response(self.edited(self.edge, unit="cents")), "unit_mismatch")
+        # The other team's edge with this team's value.
+        self.rejects(response(self.edited(self.edge, team="CLE",
+                                          evidence=["forecast.elo", "quote.CLE", "edge.elo.CLE"])), "value_mismatch")
+        self.rejects(response(self.edited(self.second, team="CLE")), "team_mismatch")
+        self.rejects(response(self.edited(self.second, value="+0.136")), "value_mismatch")
         elo_claim = pick(self.catalog, "forecast", model="elo")
-        self.rejects(response(self.edited(elo_claim, value="64.5"), self.base[1]), "value_mismatch")
-        self.rejects(response(self.edited(elo_claim, team="IND"), self.base[1]), "team_mismatch")
-        top = pick(self.catalog, "contribution", input="elo_home_log_odds")
-        self.rejects(response(*self.base, self.edited(top, team="IND")), "team_mismatch")
-        self.rejects(response(*self.base, self.edited(top, value="+2.430")), "value_mismatch")
+        self.rejects(response(self.edited(elo_claim, value="64.5")), "value_mismatch")
+        self.rejects(response(self.edited(elo_claim, team="IND")), "team_mismatch")
 
     def test_invented_causal_or_free_form_content_is_rejected(self):
-        self.rejects(response(*self.base, summary="CLE is favored because their star is healthy."),
+        self.rejects(response(self.edge, summary="CLE is favored because their star is healthy."),
                      "unexpected_fields")
-        prose = dict(claim_dict(self.base[0]), text="Cleveland will win because of home court.")
-        self.rejects(response(prose, self.base[1]), "claim_fields")
-        cause = dict(claim_dict(self.base[0]), type="cause")
-        self.rejects(response(*self.base, cause), "unknown_claim_type")
-        injury = dict(claim_dict(self.base[0]), type="feature", input="star_injured", model="experimental",
-                      evidence=["feature.experimental.star_injured"], value="+1.0", unit="points_per_game")
-        self.rejects(response(*self.base, injury), "unknown_evidence_id")
+        self.rejects(response(self.edited(self.edge, text="Cleveland will win because of home court.")),
+                     "claim_fields")
+        self.rejects(response(self.edited(self.edge, type="cause")), "unknown_claim_type")
+        injury = self.edited(self.edge, type="feature", input="star_injured", model="experimental", team=None,
+                             evidence=["feature.experimental.star_injured"], value="+1.0", unit="points_per_game")
+        self.rejects(response(injury), "unknown_evidence_id")
         # A real claim type about evidence that does not exist for this record.
-        self.rejects(response(*self.base, {**claim_dict(self.base[0]), "type": "final_result", "model": None,
-                                           "evidence": ["game"], "value": "124-107", "unit": "points"}),
-                     "unsupported_claim")
+        self.rejects(response(self.edited(self.edge, type="final_result", model=None, evidence=["game"],
+                                          value="124-107", unit="points")), "unsupported_claim")
 
-    def test_structure_count_duplicates_and_required_claims(self):
+    def test_structure_count_duplicates_and_core_claims(self):
         self.rejects([], "not_object")
-        self.rejects(response(*self.base, schema_version="other"), "schema_version")
+        self.rejects(response(self.edge, schema_version="other"), "schema_version")
         self.rejects({"schema_version": insights.RESPONSE_SCHEMA_VERSION, "claims": "all"}, "claims_not_list")
         self.rejects(response(), "claim_count")
-        many = [c for c in self.catalog.claims][: insights.MAX_CLAIMS + 1]
-        self.rejects(response(*many), "claim_count")
-        self.rejects(response(*self.base, self.base[0]), "duplicate_claim")
-        self.rejects(response(self.base[0]), "missing_required_claim")
-        self.rejects(response(*self.base, "forecast"), "claim_not_object")
-        self.rejects(response(*self.base, dict(claim_dict(self.base[0]), value=64.4)), "field_type")
-        self.rejects(response(*self.base, dict(claim_dict(self.base[0]), evidence="forecast.elo")), "field_type")
+        self.rejects(response(*self.catalog.optional[: insights.MAX_EXTRA_CLAIMS + 1]), "claim_count")
+        self.rejects(response(self.edge, self.edge), "duplicate_claim")
+        self.rejects(response(self.catalog.core[0]), "core_claim")  # always shown; the model may not repeat it
+        self.rejects(response(self.edge, "forecast"), "claim_not_object")
+        self.rejects(response(self.edited(self.edge, value=-11.4)), "field_type")
+        self.rejects(response(self.edited(self.edge, evidence="edge.elo.IND")), "field_type")
 
 
 class GenerateTest(unittest.TestCase):
-    def test_accepted_llm_output_is_rendered_from_evidence(self):
+    def test_accepted_llm_output_follows_the_core(self):
         record = replay_record()
         catalog = insights.build_catalog(record)
-        top = pick(catalog, "contribution", input="elo_home_log_odds")
-        client = FakeClient(response(*required(catalog), top))
+        chosen = (pick(catalog, "contribution", input="win_rate_diff_10"),
+                  pick(catalog, "market_comparison", model="elo", team="IND"))
+        client = FakeClient(response(*chosen))
         insight = insights.generate_insight(record, client=client)
         self.assertEqual(insight.source, "llm")
-        self.assertEqual(len(client.calls), 1)  # one bounded request
+        self.assertEqual(len(client.calls), 1)
         call = client.calls[0]
         self.assertEqual(call["schema"], insights.response_schema(catalog))
         self.assertEqual((call["system"], call["prompt"]), insights.build_prompt(catalog))
-        self.assertEqual([s.claim for s in insight.statements], [*required(catalog), top])
-        self.assertEqual([s.text for s in insight.statements], [catalog.text[c] for c in (*required(catalog), top)])
+        self.assertIs(call["allow_fallback"], False)
+        shown = catalog.core + chosen
+        self.assertEqual([s.claim for s in insight.statements], list(shown))
+        self.assertEqual([s.text for s in insight.statements], [catalog.text[c] for c in shown])
         self.assertEqual(insight.notices, catalog.notices)
         self.assertEqual((insight.model, insight.requested_model, insight.reason), ("qwen3.5:9b", "qwen3.5:9b", None))
-        self.assertEqual(insight.evidence_sha256, record.sha256)
+        self.assertEqual((insight.evidence_sha256, insight.catalog_sha256), (record.sha256, catalog.sha256))
         self.assertEqual(insight.prompt_version, insights.PROMPT_VERSION)
         data = insight.as_dict()
         self.assertEqual(json.loads(json.dumps(data)), data)
-        self.assertEqual(data["statements"][0]["claim"], claim_dict(required(catalog)[0]))
+        self.assertEqual(data["statements"][0]["claim"], claim_dict(catalog.core[0]))
 
     def test_real_client_wiring_over_a_fake_transport(self):
         record = replay_record()
         catalog = insights.build_catalog(record)
-        client, transport = transport_client(json.dumps(response(*required(catalog))))
+        client, transport = transport_client(HttpResponse(200, chat_body(json.dumps(response(catalog.optional[0])))))
         insight = insights.generate_insight(record, client=client)
         self.assertEqual(insight.source, "llm")
         body = json.loads(transport.requests[0].body)
         self.assertEqual(body["format"], insights.response_schema(catalog))
         self.assertEqual(body["messages"][0]["role"], "system")
+        self.assertEqual(len(transport.requests), 1)
+
+    def test_missing_model_never_spends_a_second_request(self):
+        record = replay_record()
+        catalog = insights.build_catalog(record)
+        valid = HttpResponse(200, chat_body(json.dumps(response(catalog.optional[0]))))
+        client, transport = transport_client(HttpResponse(404, missing_model_body("qwen3.5:9b")), valid,
+                                             fallback_model="qwen3.5:4b")
+        insight = insights.generate_insight(record, client=client)
+        self.assertEqual((insight.source, insight.reason), ("fallback", "model_missing"))
         self.assertEqual(len(transport.requests), 1)
 
     def test_failures_fall_back_to_the_same_evidence(self):
@@ -319,8 +327,9 @@ class GenerateTest(unittest.TestCase):
             (FakeClient(GenerationFailure(FailureKind.TIMEOUT, "slow")), "timeout"),
             (FakeClient(GenerationFailure(FailureKind.SERVER_UNAVAILABLE, "down")), "server_unavailable"),
             (FakeClient(GenerationFailure(FailureKind.INVALID_JSON, "junk")), "invalid_json"),
-            (FakeClient(response(required(catalog)[0])), "rejected.missing_required_claim"),
-            (FakeClient(response(*required(catalog), summary="because")), "rejected.unexpected_fields"),
+            (FakeClient(GenerationFailure(FailureKind.TRUNCATED, "cut")), "truncated"),
+            (FakeClient(response(catalog.core[0])), "rejected.core_claim"),
+            (FakeClient(response(catalog.optional[0], summary="because")), "rejected.unexpected_fields"),
         ]
         for client, reason in cases:
             with self.subTest(reason=reason):
@@ -339,10 +348,20 @@ class GenerateTest(unittest.TestCase):
         insight = insights.generate_insight(replay_record(), client=Broken())
         self.assertEqual((insight.source, insight.reason), ("fallback", "client_error"))
 
+    def test_nothing_to_choose_sends_no_request(self):
+        record = replay_record()
+        catalog = insights.build_catalog(record)
+        client = FakeClient(response(catalog.optional[0]))
+        with patch.object(insights, "build_catalog", return_value=replace(catalog, optional=(),
+                                                                         claims=catalog.core)):
+            insight = insights.generate_insight(record, client=client)
+        self.assertEqual((insight.source, insight.reason, client.calls), ("fallback", "nothing_to_select", []))
+        self.assertEqual([s.claim for s in insight.statements], list(catalog.core))
+
 
 class EdgeCaseTest(unittest.TestCase):
     def test_forecast_disagreement(self):
-        catalog = insights.build_catalog(disagreeing_record())
+        catalog = insights.build_catalog(with_elo("0.45"))
         self.assertEqual(pick(catalog, "forecast", model="elo").team, "IND")
         self.assertEqual(pick(catalog, "forecast", model="experimental").team, "CLE")
         agreement = pick(catalog, "model_agreement")
@@ -352,40 +371,64 @@ class EdgeCaseTest(unittest.TestCase):
         self.assertIn("Elo favored IND", text)
         self.assertIn("experimental model favored CLE", text)
         self.assertIn("14.7 percentage points more", text)
+        # Each model's market comparison in the core is for its own favorite.
+        self.assertIn(pick(catalog, "market_comparison", model="elo", team="IND"), catalog.core)
+        self.assertIn(pick(catalog, "market_comparison", model="experimental", team="CLE"), catalog.core)
 
     def test_exact_tie_has_no_favorite(self):
-        catalog = insights.build_catalog(tied_record())
+        catalog = insights.build_catalog(with_elo("0.5"))
         tie = pick(catalog, "forecast", model="elo")
         self.assertEqual((tie.team, tie.value), (None, "50.0"))
         self.assertIn("even", catalog.text[tie])
         self.assertNotIn("favored", catalog.text[tie])
+        self.assertIn("Elo rated the game even and the experimental model favored CLE",
+                      catalog.text[pick(catalog, "model_agreement")])
+
+    def test_two_exact_ties_agree(self):
+        catalog = insights.build_catalog(with_elo("0.5", pilot_home="0.5"))
+        agreement = pick(catalog, "model_agreement")
+        self.assertEqual((agreement.team, agreement.value), ("CLE", "0.0"))
+        self.assertEqual(catalog.text[agreement],
+                         "Both models rated the game even; the experimental model gave CLE the same probability as Elo.")
+
+    def test_small_gaps_are_never_called_equal(self):
+        near_ask = insights.build_catalog(with_elo("0.5501"))  # SYNTHETIC: 55.01% against the 55-cent ask
+        edge = pick(near_ask, "market_comparison", model="elo", team="CLE")
+        self.assertEqual(edge.value, "+0.0")
+        self.assertIn("less than 0.1 percentage points above that ask", near_ask.text[edge])
+        self.assertNotIn("equal", near_ask.text[edge])
+        near_model = insights.build_catalog(with_elo("0.59712"))  # 0.00253 points under the experimental model
+        agreement = pick(near_model, "model_agreement")
+        self.assertEqual(agreement.value, "+0.0")
+        self.assertIn("less than 0.1 percentage points more than Elo", near_model.text[agreement])
+        exact = insights.build_catalog(with_elo("0.55"))
+        self.assertIn("is equal to that ask", exact.text[pick(exact, "market_comparison", model="elo", team="CLE")])
 
     def test_unavailable_experimental_model(self):
         record = replay_record(experimental=None, experimental_issue="gone", frozen=None)
         catalog = insights.build_catalog(record)
-        self.assertEqual([c.model for c in required(catalog)], ["elo"])
+        self.assertEqual([c.model for c in catalog.core if c.type == "forecast"], ["elo"])
         self.assertFalse([c for c in catalog.claims if c.type in ("contribution", "model_agreement", "feature")])
         self.assertIn("missing.experimental_unavailable", [n.code for n in catalog.notices])
         self.assertNotIn("contributions_not_causal", [n.code for n in catalog.notices])
 
     def test_withheld_contributions_fall_back_to_raw_inputs(self):
         home = PILOT.forecast.home_win_probability + Decimal("0.00000001")
-        pilot = replace(PILOT, forecast=replace(PILOT.forecast, home_win_probability=home,
-                                                away_win_probability=1 - home))
-        catalog = insights.build_catalog(replay_record(experimental=pilot))
+        catalog = insights.build_catalog(with_elo(str(MATCHUP.forecast.home_win_probability), pilot_home=str(home)))
         self.assertFalse([c for c in catalog.claims if c.type == "contribution"])
         features = [c for c in catalog.claims if c.type == "feature"]
         self.assertEqual(len(features), 5)
         self.assertEqual(pick(catalog, "feature", input="point_diff_diff_10").value, "+1.9")
         self.assertIn("missing.contribution_check_failed", [n.code for n in catalog.notices])
 
-    def test_unloaded_freeze_withholds_contributions(self):
+    def test_unloaded_freeze_withholds_contributions_and_changes_the_catalog(self):
         record = replay_record()
         with patch.object(gc, "reviewed_frozen", return_value=None):
             catalog = insights.build_catalog(record)
         self.assertFalse([c for c in catalog.claims if c.type == "contribution"])
         self.assertTrue([c for c in catalog.claims if c.type == "feature"])
         self.assertIn("withheld.experimental_model_not_loaded", [n.code for n in catalog.notices])
+        self.assertNotEqual(catalog.sha256, insights.build_catalog(record).sha256)
 
     def test_imputed_inputs_are_named_not_explained(self):
         catalog = insights.build_catalog(imputed_record())
@@ -400,7 +443,7 @@ class EdgeCaseTest(unittest.TestCase):
     def test_legacy_observation_row(self):
         row = LegacyObservationTest.rows(self)[0]
         catalog = insights.build_catalog(gc.from_observation(row))
-        self.assertEqual({c.model for c in required(catalog)}, {"elo", "experimental"})
+        self.assertEqual({c.model for c in catalog.core if c.type == "forecast"}, {"elo", "experimental"})
         quotes = [c for c in catalog.claims if c.type == "quote"]
         self.assertEqual({c.team for c in quotes}, {"IND", "CLE"})
         self.assertIn("historical only", catalog.text[quotes[0]])
@@ -414,11 +457,12 @@ class PostgameTest(unittest.TestCase):
         self.final = resolved(self.record)
         self.catalog = insights.build_catalog(self.record, self.final)
 
-    def test_postgame_catalog_uses_the_saved_forecast(self):
+    def test_postgame_core_reports_result_picks_and_saved_probabilities(self):
         catalog = self.catalog
         self.assertEqual((catalog.recap_type, catalog.final_sha256), ("postgame", self.final.sha256))
-        self.assertEqual({(c.type, c.model) for c in required(catalog)},
-                         {("final_result", None), ("favorite_result", "elo"), ("favorite_result", "experimental")})
+        self.assertEqual([(c.type, c.model) for c in catalog.core],
+                         [("final_result", None), ("favorite_result", "elo"), ("favorite_result", "experimental"),
+                          ("winner_probability", "elo"), ("winner_probability", "experimental")])
         result = pick(catalog, "final_result")
         self.assertEqual((result.team, result.value), ("IND", "124-107"))
         self.assertIn("IND won", catalog.text[result])
@@ -438,14 +482,15 @@ class PostgameTest(unittest.TestCase):
                 self.assertNotIn(word, sentence.lower())
 
     def test_postgame_generation_and_rejections(self):
+        brier = pick(self.catalog, "brier", model="elo")
         insight = insights.generate_insight(self.record, recap_type="postgame", final=self.final,
-                                            client=FakeClient(response(*required(self.catalog))))
+                                            client=FakeClient(response(brier)))
         self.assertEqual((insight.source, insight.recap_type, insight.final_sha256),
                          ("llm", "postgame", self.final.sha256))
-        favorite = pick(self.catalog, "favorite_result", model="elo")
-        wrong = dict(claim_dict(favorite), value="correct")
+        self.assertEqual([s.claim for s in insight.statements], [*self.catalog.core, brier])
+        wrong = dict(claim_dict(pick(self.catalog, "favorite_result", model="elo")), value="correct")
         with self.assertRaises(insights.ResponseRejected) as caught:
-            insights.validate_response(self.catalog, response(*required(self.catalog)[:2], wrong))
+            insights.validate_response(self.catalog, response(brier, wrong))
         self.assertEqual(caught.exception.code, "value_mismatch")
         timeout = insights.generate_insight(self.record, recap_type="postgame", final=self.final,
                                             client=FakeClient(GenerationFailure(FailureKind.TIMEOUT, "slow")))
@@ -453,36 +498,35 @@ class PostgameTest(unittest.TestCase):
         self.assertIn("IND won", timeout.statements[0].text)
 
     def test_tie_forecast_has_no_pick_to_grade(self):
-        record = tied_record()
+        record = with_elo("0.5")
         catalog = insights.build_catalog(record, resolved(record))
         graded = pick(catalog, "favorite_result", model="elo")
         self.assertEqual((graded.team, graded.value), (None, "no_favorite"))
         self.assertIn("no favorite", catalog.text[graded])
 
     def test_missing_or_ambiguous_final_gives_no_recap(self):
-        insight = insights.generate_insight(self.record, recap_type="postgame", final=None,
-                                            client=FakeClient(response()))
+        client = FakeClient(response())
+        insight = insights.generate_insight(self.record, recap_type="postgame", final=None, client=client)
         self.assertEqual((insight.source, insight.reason, insight.statements), ("unavailable", "final_not_available", ()))
+        self.assertEqual(client.calls, [])
         self.assertIn("final", insight.reason_text.lower())
         ambiguous = insights.generate_insight(self.record, recap_type="postgame", final_reason="final_ambiguous")
         self.assertEqual((ambiguous.source, ambiguous.reason), ("unavailable", "final_ambiguous"))
-        # A real unresolved final from MM-AI-002 carries its own code.
-        _, reason = gc.resolve_final(self.record, [])
-        unresolved = insights.generate_insight(self.record, recap_type="postgame", final_reason=reason)
-        self.assertEqual(unresolved.reason, "final_not_available")
+        _, reason = gc.resolve_final(self.record, [])  # MM-AI-002's own code passes through
+        self.assertEqual(insights.generate_insight(self.record, recap_type="postgame", final_reason=reason).reason,
+                         "final_not_available")
 
     def test_final_from_another_snapshot_is_refused(self):
         other = replay_record(recorded_at=GAME.tipoff + timedelta(days=6))
         self.assertNotEqual(other.sha256, self.record.sha256)
         with self.assertRaises(insights.InsightError):
             insights.build_catalog(other, self.final)
-        synthetic = synthetic_final()  # a Game, not a record: the wrong type is refused too
         with self.assertRaises(insights.InsightError):
-            insights.build_catalog(self.record, synthetic)
+            insights.build_catalog(self.record, synthetic_final())  # a Game, not a final record
 
     def test_postgame_prompt_carries_result_but_pregame_prompt_never_does(self):
         _, user = insights.build_prompt(self.catalog)
-        self.assertIn("124-107", user)
+        self.assertIn("IND 124", user.replace("(IND) ", "IND "))
         self.assertIn("Recap type: postgame", user)
         _, pregame_user = insights.build_prompt(insights.build_catalog(self.record))
         self.assertNotIn("124", pregame_user)
@@ -490,11 +534,6 @@ class PostgameTest(unittest.TestCase):
 
 class CliTest(unittest.TestCase):
     def test_insight_command_offline(self):
-        from pathlib import Path
-        from tempfile import TemporaryDirectory
-        from tests.test_mm_ai_002_game_context import RESULTS
-        from tests.test_nba_003_cli import run
-
         with TemporaryDirectory() as directory:
             root = Path(directory) / "ctx"
             base = ("--game", GAME.game_id, "--mode", "replay", "--context-dir", str(root))
@@ -519,16 +558,28 @@ class CliTest(unittest.TestCase):
 
 class CacheKeyTest(unittest.TestCase):
     def test_key_changes_with_every_input(self):
-        base = dict(evidence_sha256="a" * 64, recap_type="pregame", final_sha256=None, model="qwen3.5:9b@d63f")
+        base = dict(evidence_sha256="a" * 64, recap_type="pregame", final_sha256=None, catalog_sha256="d" * 64,
+                    model="qwen3.5:9b@d63f")
         key = insights.cache_key(**base)
         self.assertEqual(key, insights.cache_key(**base))
         for change in ({"evidence_sha256": "b" * 64}, {"recap_type": "postgame", "final_sha256": "c" * 64},
-                       {"model": "qwen3.5:9b@other"}, {"model": insights.DETERMINISTIC_MODEL}):
+                       {"catalog_sha256": "e" * 64}, {"model": "qwen3.5:9b@other"},
+                       {"model": insights.DETERMINISTIC_MODEL}):
             self.assertNotEqual(key, insights.cache_key(**{**base, **change}))
         with patch.object(insights, "PROMPT_VERSION", "mm-ai-003.prompt.v999"):
             self.assertNotEqual(key, insights.cache_key(**base))
         with self.assertRaises(insights.InsightError):
             insights.cache_key(**{**base, "recap_type": "postgame"})  # postgame needs its final hash
+        with self.assertRaises(insights.InsightError):
+            insights.cache_key(**{**base, "catalog_sha256": ""})
+
+    def test_catalog_hash_covers_notices(self):
+        record = replay_record()
+        before = insights.build_catalog(record)
+        with patch.dict(gc.REASONS, {"elo_ratings_not_captured": "Reworded."}):
+            after = insights.build_catalog(record)
+        self.assertEqual(before.claims, after.claims)  # only a notice changed
+        self.assertNotEqual(before.sha256, after.sha256)
 
 
 if __name__ == "__main__":
