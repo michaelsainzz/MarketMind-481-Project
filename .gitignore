@@ -18,6 +18,7 @@ htmlcov/
 output/
 tmp/
 data/raw/
+data/observations.csv
 data/private/
 *.sqlite
 *.sqlite3
