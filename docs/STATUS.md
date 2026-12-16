@@ -1,4 +1,11 @@
-# Current handoff — December 5, 2026
+# Project status
+
+Start with the [submission README](../README.md) to launch the completed
+dashboard and walk through the bundled replay. The submission repository
+includes the Phase 0 baseline, the Phase 1 experimental model, and the Phase 1.5
+insight and recap controls. See the [submission review](tasks/DOC-002.md).
+
+## December release and development history
 
 **December 8 course release: Phase 0 engineering and release rehearsal complete.**
 See [course scope](PROJECT.md) and the [NBA-005 verification and December 1
