@@ -12,7 +12,9 @@ See [course scope](PROJECT.md) and the [NBA-005 verification and December 1
 backtest](tasks/NBA-005.md). The release candidate was checked in a fresh
 Python 3.11 environment. The December 1 accessible logs contain no eligible pregame
 Elo forecast. Two December 4 pregame observations now provide initial
-prospective evidence, resolved against NBA finals on December 5.
+prospective evidence, resolved against NBA finals on December 5. The
+[December 4 CSV](examples/marketmind-pregame-2026-12-04.csv) contains the two
+team-collected observations used in the course report.
 
 **Phase 1 complete.** The learned model beat Elo on Brier score over a
 full held-out season but missed the calibration safeguard, so it stays
