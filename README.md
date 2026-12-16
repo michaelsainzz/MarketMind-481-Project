@@ -102,10 +102,29 @@ protocol are documented in the [model record](docs/tasks/MM-902.md).
 | --- | --- |
 | [`app.py`](app.py) | Streamlit dashboard and Replay/Live today controls |
 | [`marketmind_dashboard/`](marketmind_dashboard/) | NBA and Kalshi adapters, forecasts, evaluation, and insight generation |
-| [`docs/examples/`](docs/examples/) | Bundled replay inputs and published insight QA examples |
+| [`docs/examples/`](docs/examples/) | Replay data, December 4 game observations, and insight QA examples |
+| [`scripts/`](scripts/) | Repository checks, data collection, and optional Ollama smoke test |
+| [`requirements-dashboard.txt`](requirements-dashboard.txt) | Python packages needed to run the dashboard |
 | [`tests/`](tests/) | Application and model tests |
 | [Development guide](docs/DEVELOPMENT.md) | Setup and maintenance |
 | [Project status](docs/STATUS.md) and [evaluation plan](docs/EVALUATION.md) | Development history, implementation evidence, and evaluation design |
+
+The table below lists the main files inside `marketmind_dashboard/`.
+
+| File | What it does |
+| --- | --- |
+| [`nba.py`](marketmind_dashboard/nba.py), [`kalshi.py`](marketmind_dashboard/kalshi.py) | Read NBA schedules and scores and Kalshi contracts and prices |
+| [`matching.py`](marketmind_dashboard/matching.py) | Match each NBA game to its Kalshi contracts |
+| [`elo.py`](marketmind_dashboard/elo.py), [`experimental.py`](marketmind_dashboard/experimental.py) | Calculate Elo and experimental logistic regression forecasts |
+| [`replay.py`](marketmind_dashboard/replay.py), [`live.py`](marketmind_dashboard/live.py) | Load the saved matchup or today's games |
+| [`cli.py`](marketmind_dashboard/cli.py), [`evaluation.py`](marketmind_dashboard/evaluation.py) | Save forecasts and compare them with NBA finals |
+| [`dashboard_insights.py`](marketmind_dashboard/dashboard_insights.py), [`local_llm.py`](marketmind_dashboard/local_llm.py) | Build insights and recaps and connect to Ollama when enabled |
+
+The [December 4 CSV](docs/examples/marketmind-pregame-2026-12-04.csv) contains
+our two team-collected pregame observations from the course report. It includes
+the capture times, model probabilities, Kalshi YES asks, final scores, and source
+links. The [December 4 evaluation](docs/tasks/MM-908-A.md#december-4-outcomes)
+explains how we scored those two games.
 
 To reproduce the replay evaluation, run the following from the repository root
 using the virtual environment's Python. In the commands below, replace
